@@ -1,17 +1,15 @@
-"""Plan LIS's Genome Context Viewer instances as gcv-docker-compose's gcvctl runs them.
+"""Plan the sources of LIS's federated Genome Context Viewer as gcv-docker-compose runs them.
 
-Each instance in gcv.yml becomes instances/<name>.env and a load script in
-data/<name>/docker-entrypoint-initdb.d/, which redis_loader runs while the instance's
-Redis is empty; one that runs the web app also gets data/<name>/config.json. Copied into
-a gcv-docker-compose checkout, `./gcvctl load <name>` builds an instance's database and
-`./gcvctl up <name>` serves it behind the shared proxy at /<name>/, and its web app at
-/<name>/gcv/. Any member that can't be loaded unambiguously from published files fails
-the build with its reasons.
+GCV is one web app at https://<domain>/ over many databases, each a source with its own
+API at /api/<id>/; a view's URL names the source of each gene and the sources it
+compares. Each source in gcv.yml becomes an entry in instances.yaml, the inventory
+gcv-docker-compose's gcvctl runs and builds the app's config from, and a load script in
+data/<id>/docker-entrypoint-initdb.d/, which redis_loader runs while the source's Redis
+is empty. Any member that can't be loaded unambiguously from published files fails the
+build with its reasons.
 """
 
-import copy
 import functools
-import json
 import os
 import re
 import shutil
@@ -23,59 +21,39 @@ from .datastore_files import STATUS_KNOWN
 
 CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gcv.yml")
 INPUTS_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gcv_inputs.py")
-# gcv-docker-compose's config/config.json, less the servers' microservice URLs.
-APP_CONFIG_PATH = os.path.join(
-    os.path.dirname(os.path.abspath(__file__)), "gcv_config.json"
-)
 
-TEMPLATE_URL = "https://github.com/legumeinfo/gcv-docker-compose/tree/{tag}"
-# Where the shared proxy serves an instance at its DOMAIN.
-APP_URL = "https://{domain}/{name}/gcv/"
-SERVICES_URL = "https://{domain}/{name}/"
-# gcvctl's defaults for an instance's files.
-ENV_DIR = "instances"
-INITDB = "data/{name}/docker-entrypoint-initdb.d"
+TEMPLATE_URL = "https://github.com/legumeinfo/gcv-docker-compose/tree/{template}"
+# The one web app, and a source's API behind it.
+APP_URL = "https://{domain}/"
+SERVICES_URL = "https://{domain}/api/{source}/"
+# gcvctl's inventory, and its default for a source's load scripts.
+INVENTORY = "instances.yaml"
+INITDB = "data/{source}/docker-entrypoint-initdb.d"
 LOAD_SCRIPT = "10-load.sh"
 INPUTS_SCRIPT = "gcv_inputs.py"
-APP_CONFIG = "data/{name}/config.json"
-PROFILES = ("services", "all")
-PROFILE_APP = "all"
-# Each server's microservices, under the instance's MICROSERVICES_PATH. Root-relative,
-# so the app reaches them on whatever host serves it.
-APP_SERVICES = {
-    "microSearch": ("GRPC", "micro-synteny-search/grpc-web"),
-    "chromosome": ("GRPC", "chromosome/grpc-web"),
-    "genes": ("POST", "genes"),
-    "blocks": ("GRPC", "macro-synteny-blocks/grpc-web"),
-    "search": ("GRPC", "search/grpc-web"),
-    "region": ("GRPC", "chromosome-region/grpc-web"),
-}
-# .env keys populate-gcv or gcvctl sets, and RDB_URL/RDB_SHA256, which a release of
-# built databases writes.
-DERIVED_ENV = (
-    "COMPOSE_PROJECT_NAME",
-    "COMPOSE_FILE",
-    "COMPOSE_PROFILES",
-    "MICROSERVICES_PATH",
-    "GCV_PATH",
-    "GCV_CONFIG",
-    "REDIS_DATA_DIR",
-    "INITDB_DIR",
-    "RDB_URL",
-    "RDB_SHA256",
-)
 
-# Compose project names are lowercase.
-INSTANCE_NAME = re.compile(r"[a-z0-9][a-z0-9_-]*")
-ENV_KEY = re.compile(r"[A-Z_][A-Z0-9_]*")
-ENV_VALUE = re.compile(r"[^\s#'\"]+")
+# gcvctl's rule for an inventory key, which is also the source's API path segment.
+SOURCE_ID = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+RESERVED = {
+    "all",
+    "constructor",
+    "prototype",
+    "gcv-federation",
+    "gcv-federation-portal",
+    "gcv-proxy",
+    "redis",
+    "postgres",
+}
+SOURCE_KEYS = {"name", "family", "family_base", "snapshot", "members"}
 # Words written into the load script unquoted.
 SHELL_WORD = re.compile(r"[A-Za-z0-9._:/+=-]+")
 FAMILY = re.compile(r"[A-Za-z0-9_.]+")
+DURATION = re.compile(r"(?:[0-9]+(?:\.[0-9]+)?(?:ns|us|µs|ms|s|m|h))+")
+DOMAIN = re.compile(r"[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]+)?")
 
 
 class GcvError(Exception):
-    """Raised when the requested instances can't all be built from published files."""
+    """Raised when the requested sources can't all be built from published files."""
 
 
 @dataclass
@@ -96,13 +74,19 @@ class GcvLoad:  # pylint: disable=too-many-instance-attributes
 
 
 @dataclass
-class GcvInstance:
-    """One gcv-docker-compose deployment and the annotations it loads, in order."""
+class GcvSource:  # pylint: disable=too-many-instance-attributes
+    """One federated source: its database, its family base and what it loads, in order.
 
+    A ``snapshot`` source is served from an existing database rather than built from
+    its members, so what it holds is not known from them.
+    """
+
+    id: str
     name: str
-    profile: str
     family: str
-    env: dict
+    family_base: str
+    snapshot: bool = False
+    start_period: str = None
     loads: list = field(default_factory=list)
 
 
@@ -118,43 +102,35 @@ def _member(entry):
     return None, False
 
 
-def _env_problems(env, where):
-    problems = []
-    if not isinstance(env, dict):
-        return [f"{where} env must be a mapping"]
-    for key, value in env.items():
-        if not (isinstance(key, str) and ENV_KEY.fullmatch(key)):
-            problems.append(f"{where} env key {key!r} is not a variable name")
-        elif key in DERIVED_ENV:
-            problems.append(f"{where} env sets {key}, which populate-gcv derives")
-        if not (
-            isinstance(value, (str, int))
-            and not isinstance(value, bool)
-            and ENV_VALUE.fullmatch(str(value))
-        ):
-            problems.append(f"{where} env {key}={value!r} can't be written unquoted")
-    return problems
-
-
-def _instance_problems(name, instance):
-    """Problems with one instance's definition, before any lookup in the index."""
-    where = f"instance {name}"
-    if not isinstance(instance, dict):
+def _source_problems(source_id, source):
+    """Problems with one source's definition, before any lookup in the index."""
+    where = f"source {source_id}"
+    if not isinstance(source, dict):
         return [f"{where} must be a mapping"]
     problems = []
-    if not (isinstance(name, str) and INSTANCE_NAME.fullmatch(name)):
-        problems.append(f"{where}: name must be lowercase letters, digits, - or _")
-    unknown = set(instance) - {"profile", "family", "env", "members"}
+    if not (
+        isinstance(source_id, str)
+        and SOURCE_ID.fullmatch(source_id)
+        and source_id not in RESERVED
+    ):
+        problems.append(
+            f"{where}: an ID is lowercase words joined by -, and not "
+            f"{', '.join(sorted(RESERVED))}"
+        )
+    unknown = set(source) - SOURCE_KEYS
     if unknown:
         problems.append(f"{where} has unknown keys {', '.join(sorted(unknown))}")
-    if instance.get("profile") not in PROFILES:
-        problems.append(f"{where} profile must be one of {', '.join(PROFILES)}")
-    if not (
-        isinstance(instance.get("family"), str) and FAMILY.fullmatch(instance["family"])
-    ):
-        problems.append(f"{where} needs a family, such as legfed_v1_0")
-    problems.extend(_env_problems(instance.get("env", {}), where))
-    members = instance.get("members")
+    if not (isinstance(source.get("name"), str) and source["name"].strip()):
+        problems.append(f"{where} needs a name, as the viewer lists it")
+    for key in ("family", "family_base"):
+        if key in source or key == "family":
+            if not (isinstance(source.get(key), str) and FAMILY.fullmatch(source[key])):
+                problems.append(
+                    f"{where} {key} must be a family name, such as legfed_v1_0"
+                )
+    if not isinstance(source.get("snapshot", False), bool):
+        problems.append(f"{where} snapshot must be true or false")
+    members = source.get("members")
     if not (isinstance(members, list) and members):
         problems.append(f"{where} needs a list of members")
     else:
@@ -177,39 +153,31 @@ def load_config(path=CONFIG_PATH):
         raise GcvError(f"cannot read {path}: {err}") from err
     config = config if isinstance(config, dict) else {}
     problems = []
+    unknown = set(config) - {"template", "domain", "start_period", "sources"}
+    if unknown:
+        problems.append(f"unknown keys {', '.join(sorted(unknown))}")
     if not (
         isinstance(config.get("template"), str)
         and SHELL_WORD.fullmatch(config["template"])
     ):
-        problems.append("template must name a gcv-docker-compose release tag")
-    env = config.get("env", {})
-    problems.extend(_env_problems(env, "top-level"))
-    instances = config.get("instances")
-    if not (isinstance(instances, dict) and instances):
-        problems.append("instances must map each instance name to its definition")
-        instances = {}
-    for name, instance in instances.items():
-        problems.extend(_instance_problems(name, instance))
+        problems.append("template must name a gcv-docker-compose tag or commit")
+    if not (
+        isinstance(config.get("domain"), str) and DOMAIN.fullmatch(config["domain"])
+    ):
+        problems.append("domain must be the viewer's host, such as gcv2.legumeinfo.org")
+    if "start_period" in config and not (
+        isinstance(config["start_period"], str)
+        and DURATION.fullmatch(config["start_period"])
+    ):
+        problems.append("start_period must be a duration, such as 120s")
+    sources = config.get("sources")
+    if not (isinstance(sources, dict) and sources):
+        problems.append("sources must map each source ID to its definition")
+        sources = {}
+    for source_id, source in sources.items():
+        problems.extend(_source_problems(source_id, source))
     if problems:
         raise GcvError(f"{path}: " + "\n".join(problems))
-    return config
-
-
-@functools.lru_cache(maxsize=None)
-def load_app_config(path=APP_CONFIG_PATH):
-    """The web app's base config.json; GcvError if it can't be read."""
-    try:
-        with open(path, encoding="utf-8") as handle:
-            config = json.load(handle)
-    except (OSError, ValueError) as err:
-        raise GcvError(f"cannot read {path}: {err}") from err
-    servers = config.get("servers") if isinstance(config, dict) else None
-    if not (
-        isinstance(servers, list)
-        and servers
-        and all(isinstance(s, dict) and isinstance(s.get("id"), str) for s in servers)
-    ):
-        raise GcvError(f"{path}: servers must be a list of servers, each with an id")
     return config
 
 
@@ -338,66 +306,65 @@ def collision_problems(index, members):
     return problems
 
 
-def plan(index, config, names=None):
-    """GcvInstance records for ``names`` (default: all), in gcv.yml's order.
+def plan(index, config, ids=None):
+    """GcvSource records for ``ids`` (default: all), in gcv.yml's order.
 
     Raises GcvError listing every problem with every member.
     """
-    instances = config["instances"]
-    names = list(instances) if not names else list(names)
-    problems = [
-        f"no instance {name} in gcv.yml" for name in names if name not in instances
-    ]
+    sources = config["sources"]
+    ids = list(sources) if not ids else list(ids)
+    problems = [f"no source {sid} in gcv.yml" for sid in ids if sid not in sources]
     planned = []
-    for name in (n for n in instances if n in names):
-        definition = instances[name]
+    for sid in (s for s in sources if s in ids):
+        definition = sources[sid]
         members = [_member(entry) for entry in definition["members"]]
-        instance = GcvInstance(
-            name=name,
-            profile=definition["profile"],
+        source = GcvSource(
+            id=sid,
+            name=definition["name"],
             family=definition["family"],
-            env={**config.get("env", {}), **definition.get("env", {})},
+            family_base=definition.get("family_base", definition["family"]),
+            snapshot=definition.get("snapshot", False),
+            start_period=config.get("start_period"),
         )
         seen = set()
         for path, rename_chromosomes in members:
             if path in seen:
-                problems.append(f"{name}: {path}: it is listed more than once")
+                problems.append(f"{sid}: {path}: it is listed more than once")
                 continue
             seen.add(path)
             load, reasons = plan_load(
                 index, path, definition["family"], rename_chromosomes
             )
-            problems.extend(f"{name}: {path}: {reason}" for reason in reasons)
+            problems.extend(f"{sid}: {path}: {reason}" for reason in reasons)
             if load is not None:
-                instance.loads.append(load)
-        problems.extend(f"{name}: {p}" for p in collision_problems(index, members))
-        planned.append(instance)
+                source.loads.append(load)
+        problems.extend(f"{sid}: {p}" for p in collision_problems(index, members))
+        planned.append(source)
     if problems:
         raise GcvError("\n".join(problems))
     return planned
 
 
-def env_file(instance):
-    """instances/<name>.env, which gcvctl passes to docker compose for the instance."""
-    env = {
-        "COMPOSE_PROFILES": instance.profile,
-        "MICROSERVICES_PATH": f"/{instance.name}",
-    }
-    if instance.profile == PROFILE_APP:
-        env["GCV_PATH"] = f"/{instance.name}/gcv/"
-        env["GCV_CONFIG"] = f"./{APP_CONFIG.format(name=instance.name)}"
-    env.update(instance.env)
-    lines = "".join(f"{key}={value}\n" for key, value in env.items())
-    return f"# {instance.name}: generated by lis-autocontent populate-gcv\n{lines}"
+def inventory_entry(source):
+    """The source's entry in gcvctl's instances.yaml.
+
+    A built source's Redis starts empty, so redis_loader runs its load scripts; a
+    snapshot source requires the database already in data/<id>/.
+    """
+    entry = {"name": source.name, "familyBase": source.family_base}
+    redis = {"requireExisting": True} if source.snapshot else {}
+    if source.start_period:
+        redis["startPeriod"] = source.start_period
+    if redis:
+        entry["redis"] = redis
+    return entry
 
 
-def app_config(instance, base):
-    """data/<name>/config.json: ``base`` with every server on the instance's services."""
-    config = copy.deepcopy(base)
-    for server in config["servers"]:
-        for key, (kind, path) in APP_SERVICES.items():
-            server[key] = {"type": kind, "url": f"/{instance.name}/{path}"}
-    return json.dumps(config, indent=2) + "\n"
+def inventory(sources):
+    """instances.yaml, gcvctl's inventory of the sources."""
+    document = {"instances": {s.id: inventory_entry(s) for s in sources}}
+    body = yaml.safe_dump(document, sort_keys=False, allow_unicode=True)
+    return f"# Generated by lis-autocontent populate-gcv.\n{body}"
 
 
 def load_command(load):
@@ -427,10 +394,10 @@ def load_command(load):
     return "\n".join(lines) + "\n"
 
 
-def load_script(instance):
+def load_script(source):
     """10-load.sh, run by redis_loader's entrypoint while Redis is empty."""
     header = f"""#!/bin/sh
-# {instance.name}: {len(instance.loads)} annotations, {instance.family} families.
+# {source.id}: {len(source.loads)} annotations, {source.family} families.
 # Generated by lis-autocontent populate-gcv. redis_loader runs this only while Redis
 # is empty, saving after each load.
 
@@ -440,40 +407,47 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 inputs=/docker-entrypoint-initdb.d/{INPUTS_SCRIPT}
 """
-    return header + "".join(f"\n{load_command(load)}" for load in instance.loads)
+    return header + "".join(f"\n{load_command(load)}" for load in source.loads)
 
 
-def readme(instances, config):
-    """README.md: how to use the tree, and what each instance loads."""
+def readme(sources, config):
+    """README.md: how to use the tree, and what each source loads."""
     rows = "".join(
-        f"| `{i.name}` | `/{i.name}/` | "
-        + (f"`/{i.name}/gcv/`" if i.profile == PROFILE_APP else "none")
-        + f" | `{i.family}` | {len(i.loads)} |\n"
-        for i in instances
+        f"| `{s.id}` | {s.name} | `/api/{s.id}/` | `{s.family_base}` | "
+        + (f"snapshot ({len(s.loads)} listed)" if s.snapshot else str(len(s.loads)))
+        + " |\n"
+        for s in sources
     )
-    tag = config["template"]
-    return f"""# LIS GCV instances
+    template = config["template"]
+    app = APP_URL.format(domain=config["domain"])
+    return f"""# LIS GCV sources
 
 Generated by `lis-autocontent populate-gcv` for gcv-docker-compose
-[`{tag}`]({TEMPLATE_URL.format(tag=tag)}). Copy `instances/` and `data/` into a checkout
-of it, then:
+[`{template}`]({TEMPLATE_URL.format(template=template)}).
+
+The viewer is one web app, {app}, over every source in `instances.yaml`.
+A view's URL names the source of each gene (`gene;<source>=<gene>`) and the sources it
+compares (`sources=`).
+
+Merge `instances.yaml` into the checkout's inventory and copy `data/` into it, with
+`DOMAIN={config["domain"]}` in its `.env`, then:
 
 ```console
-./gcvctl proxy              # once: the shared proxy
-./gcvctl load <instance>    # build the instance's database from the Data Store
-./gcvctl up <instance>      # serve it at /<instance>/, and its web app at /<instance>/gcv/
+./gcvctl load <source>      # build the source's database from the Data Store
+./gcvctl up                 # serve every source at /api/<source>/, and the viewer
 ```
 
-To serve a database built elsewhere instead of loading one, set `RDB_URL` and
-`RDB_SHA256` in the instance's `.env` before `./gcvctl up`.
+A source loaded here can be replaced by a released database: give its entry
+`redis.url` and `redis.sha256`. A snapshot source is served from the database already
+in `data/<source>/`, and its load script only records what a rebuild would load.
 
-| Instance | Microservices | Web app | Families | Annotations |
+| Source | Name | API | Family base | Annotations |
 | --- | --- | --- | --- | --- |
 {rows}"""
 
 
-def render(instances, config, out_dir):
-    """Write every instance's files, and README.md; returns the paths."""
+def render(sources, config, out_dir):
+    """Write the inventory, every source's load scripts and README.md; returns the paths."""
 
     def write(relative, text, mode=0o644):
         path = os.path.join(out_dir, relative)
@@ -484,14 +458,11 @@ def render(instances, config, out_dir):
         written.append(path)
 
     written = []
-    base = load_app_config()
-    write("README.md", readme(instances, config))
-    for instance in instances:
-        initdb = INITDB.format(name=instance.name)
-        write(f"{ENV_DIR}/{instance.name}.env", env_file(instance))
-        if instance.profile == PROFILE_APP:
-            write(APP_CONFIG.format(name=instance.name), app_config(instance, base))
-        write(f"{initdb}/{LOAD_SCRIPT}", load_script(instance), 0o755)
+    write("README.md", readme(sources, config))
+    write(INVENTORY, inventory(sources))
+    for source in sources:
+        initdb = INITDB.format(source=source.id)
+        write(f"{initdb}/{LOAD_SCRIPT}", load_script(source), 0o755)
         inputs = os.path.join(out_dir, initdb, INPUTS_SCRIPT)
         shutil.copyfile(INPUTS_PATH, inputs)
         written.append(inputs)
@@ -499,39 +470,37 @@ def render(instances, config, out_dir):
 
 
 def catalog_section(index, config, logger):
-    """(gcv_instances, {annotation path: placements}) for the catalog.
+    """(gcv_sources, {annotation path: placements}) for the catalog.
 
-    Only instances serving the web app are listed, at their DOMAIN. One is ok when every
-    member resolves in this checkout, as populate-gcv would load it; otherwise it is
-    unavailable and places nothing, since what its deployment holds is then unknown.
+    Every source is served by the one viewer at the domain. One is ok when every member
+    resolves in this checkout, as populate-gcv would load it; otherwise, or when it is
+    served from a snapshot, it is unavailable and places nothing, since what its
+    database holds is then unknown.
     """
-    source = load_app_config()["servers"][0]["id"]
-    instances, placements = {}, {}
-    for name, definition in config["instances"].items():
-        if definition["profile"] != PROFILE_APP:
-            continue
-        domain = {**config.get("env", {}), **definition.get("env", {})}.get("DOMAIN")
+    domain = config["domain"]
+    sources, placements = {}, {}
+    for sid, definition in config["sources"].items():
         record = {
-            "url": APP_URL.format(domain=domain, name=name),
-            "source": source,
+            "name": definition["name"],
+            "family_base": definition.get("family_base", definition["family"]),
             "status": "unavailable",
-            "family": definition["family"],
-            "services": SERVICES_URL.format(domain=domain, name=name),
+            "url": APP_URL.format(domain=domain),
+            "services": SERVICES_URL.format(domain=domain, source=sid),
         }
-        instances[name] = record
-        if not domain:
-            record["detail"] = "gcv.yml gives it no DOMAIN"
-            logger.warning("GCV instance %s is unavailable: no DOMAIN", name)
+        sources[sid] = record
+        if definition.get("snapshot", False):
+            record["detail"] = (
+                "served from an existing database, not built from gcv.yml's members"
+            )
+            logger.warning("GCV source %s is unavailable: a snapshot", sid)
             continue
         try:
-            instance = plan(index, config, [name])[0]
+            source = plan(index, config, [sid])[0]
         except GcvError as err:
             record["detail"] = str(err)
-            logger.warning("GCV instance %s is unavailable:\n%s", name, err)
+            logger.warning("GCV source %s is unavailable:\n%s", sid, err)
             continue
         record["status"] = "ok"
-        for load in instance.loads:
-            placements.setdefault(load.path, []).append(
-                {"instance": name, "source": source}
-            )
-    return instances, placements
+        for load in source.loads:
+            placements.setdefault(load.path, []).append({"source": sid})
+    return sources, placements

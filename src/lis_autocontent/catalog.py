@@ -104,7 +104,7 @@ class CatalogBuilder:
                 )
             ]
             instances, self.placements = jbrowse.catalog_section(self.deployments)
-        gcv_instances = self.gcv_section(index)
+        gcv_sources = self.gcv_section(index)
         document = {
             "schema": SCHEMA_VERSION,
             "built_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -117,26 +117,26 @@ class CatalogBuilder:
         }
         if instances is not None:
             document["jbrowse_instances"] = instances
-        if gcv_instances is not None:
-            document["gcv_instances"] = gcv_instances
+        if gcv_sources is not None:
+            document["gcv_sources"] = gcv_sources
         document["collections"] = [
             self.collection_record(c) for c in index.collections.values()
         ]
         return document
 
     def gcv_section(self, index):
-        """gcv_instances, setting the placements; None, leaving GCV out, without one."""
+        """gcv_sources, setting the placements; None, leaving GCV out, without one."""
         if not self.gcv_config:
             return None
         try:
             config = gcv.load_config(self.gcv_config)
-            instances, self.gcv_placements = gcv.catalog_section(
+            sources, self.gcv_placements = gcv.catalog_section(
                 index, config, self.logger
             )
         except gcv.GcvError as err:
             self.logger.warning("leaving GCV out of the catalog: %s", err)
             return None
-        return instances
+        return sources
 
     def write(self, out_path, indent=None):
         """Build and write the catalog. Returns the document."""

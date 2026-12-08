@@ -1,24 +1,31 @@
-# Instances for `lis-autocontent populate-gcv`, each a gcv-docker-compose deployment.
+# Sources for `lis-autocontent populate-gcv`: the databases behind LIS's federated
+# Genome Context Viewer. One web app at https://<domain>/ serves them all; a view's URL
+# names the source of each gene and the sources it compares, and each source's API is at
+# /api/<id>/. An ID is the source's key in gcvctl's instances.yaml and in GCV's URLs.
 #
-# members: annotation collections, loaded in the order given. An entry
-# {path, rename_chromosomes: true} loads onto chromosomes named gnmN.annM instead of
-# gnmN, so that a second annotation of one assembly gets distinct chromosomes.
+# name: the source's name in the viewer.
 # family: the family file each member loads, <prefix>.<family>.<key>.gfa.tsv.gz.
-# profile: all serves the GCV web app at /<name>/gcv/ beside the microservices at
-# /<name>/; services serves only the microservices.
+# family_base: the families' name in the loaded database, which GCV compares within;
+#   by default, family.
+# snapshot: true when the deployment serves an existing database instead of one built
+#   from these members, so the catalog places nothing in it.
+# members: annotation collections, loaded in the order given. An entry
+#   {path, rename_chromosomes: true} loads onto chromosomes named gnmN.annM instead of
+#   gnmN, so that a second annotation of one assembly gets distinct chromosomes.
 
-# The gcv-docker-compose release whose gcvctl runs these instances.
-template: v2.7.0-c0
+# The gcv-docker-compose commit whose gcvctl runs the federated viewer and its sources.
+template: 5658d6ab6ec6b5945e0aedb433648df5775ef859
 
-# Every instance's .env, before its own env. DOMAIN is the public host: requests reach
-# the instances only with it as their Host header, and the catalog links to them there.
-env:
-  DOMAIN: gcv2.legumeinfo.org
-  REDIS_START_PERIOD: 120s
+# The viewer's public host: requests reach the sources only with it as their Host
+# header, and the catalog links to them there.
+domain: gcv2.legumeinfo.org
 
-instances:
+# How long each source's Redis may take to read its database before it counts as down.
+start_period: 120s
+
+sources:
   lis:
-    profile: all
+    name: LIS
     family: legfed_v1_0
     members:
       - Aeschynomene/evenia/annotations/CIAT22838.gnm1.ann1.ZM3R
@@ -65,9 +72,13 @@ instances:
       - path: Vigna/unguiculata/annotations/IT97K-499-35.gnm1.ann1.zb5D
         rename_chromosomes: true
       - Vigna/unguiculata/annotations/IT97K-499-35.gnm1.ann2.FD7K
-  lis_fam3:
-    profile: all
+  lis-fam3:
+    name: LIS fam3
     family: legume.fam3
+    family_base: Legume.fam3
+    # Served from the old lis_fam3 instance's database (checked 2026-12-08: it holds 41
+    # Data Store annotations, these 9 among them), not a build of these members.
+    snapshot: true
     members:
       - Arachis/stenosperma/annotations/V10309.gnm1.ann1.CZRZ
       - Cercis/canadensis/annotations/ISC453364.gnm3.ann1.3N1M
@@ -79,7 +90,7 @@ instances:
       - Vicia/faba/annotations/Tiffany.gnm1.ann1.Y54X
       - Vicia/villosa/annotations/HV-30.gnm1.ann1.6WFF
   glycine:
-    profile: all
+    name: Glycine
     family: legfed_v1_0
     members:
       - Glycine/D3-tomentella/annotations/G1403.gnm1.ann1.XNZQ
@@ -136,9 +147,10 @@ instances:
       - Glycine/soja/annotations/W05.gnm1.ann1.T47J
       - Glycine/stenophita/annotations/G1974.gnm1.ann1.F257
       - Glycine/syndetika/annotations/G1300.gnm1.ann1.RRK6
-  glycine_fam3:
-    profile: all
+  glycine-fam3:
+    name: Glycine fam3
     family: legume.fam3
+    family_base: Legume.fam3
     members:
       - Glycine/D3-tomentella/annotations/G1403.gnm1.ann1.XNZQ
       - Glycine/cyrtoloba/annotations/G1267.gnm1.ann1.HRFD
@@ -195,7 +207,7 @@ instances:
       - Glycine/stenophita/annotations/G1974.gnm1.ann1.F257
       - Glycine/syndetika/annotations/G1300.gnm1.ann1.RRK6
   arachis:
-    profile: all
+    name: Arachis
     family: legfed_v1_0
     members:
       - Arachis/cardenasii/annotations/K10017.gnm1.ann1.5HQH
@@ -206,7 +218,7 @@ instances:
       - Arachis/ipaensis/annotations/K30076.gnm1.ann1.J37m
       - Arachis/stenosperma/annotations/V10309.gnm1.ann1.CZRZ
   cicer:
-    profile: all
+    name: Cicer
     family: legfed_v1_0
     members:
       - Cicer/arietinum/annotations/CDCFrontier.gnm3.ann1.NPD7
@@ -214,7 +226,7 @@ instances:
       - Cicer/echinospermum/annotations/S2Drd065.gnm1.ann1.YZ9H
       - Cicer/reticulatum/annotations/Besev079.gnm1.ann1.F01Z
   medicago:
-    profile: all
+    name: Medicago
     family: legfed_v1_0
     members:
       - Medicago/sativa/annotations/XinJiangDaYe.gnm1.ann1.RKB9
@@ -237,7 +249,7 @@ instances:
       - Medicago/truncatula/annotations/HM324.gnm1.ann1.SQH2
       - Medicago/truncatula/annotations/R108.gnmHiC_1.ann1.Y8NH
   phaseolus:
-    profile: all
+    name: Phaseolus
     family: legfed_v1_0
     members:
       - Phaseolus/acutifolius/annotations/Frijol_Bayo.gnm1.ann1.ML22

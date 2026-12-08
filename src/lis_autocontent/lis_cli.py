@@ -292,8 +292,8 @@ def populate_blast(taxa_list, blast_out, from_github, cmds_only, log_file, log_l
     "--gcv_config",
     default=gcv.CONFIG_PATH,
     show_default="the packaged gcv.yml",
-    help="""The gcv.yml whose instances the catalog places annotations in, as
-    populate-gcv builds them.""",
+    help="""The gcv.yml whose federated GCV sources the catalog places annotations
+    in, as populate-gcv builds them.""",
 )
 @click.option(
     "--log_file",
@@ -434,10 +434,10 @@ def populate_divbrowse(
 
 @click.command()
 @click.option(
-    "--instance",
-    "instances",
+    "--source",
+    "sources",
     multiple=True,
-    help="""GCV instance to build, by its name in gcv.yml (e.g. glycine). Repeat for
+    help="""GCV source to build, by its ID in gcv.yml (e.g. glycine-fam3). Repeat for
     several; all of them by default.""",
 )
 @click.option(
@@ -448,8 +448,8 @@ def populate_divbrowse(
 @click.option(
     "--out_dir",
     default="./gcv",
-    help="""Where to write instances/ and data/, to copy into a gcv-docker-compose
-    checkout. (Default: ./gcv)""",
+    help="""Where to write instances.yaml and data/, to merge into a
+    gcv-docker-compose checkout. (Default: ./gcv)""",
 )
 @click.option(
     "--datastore_url",
@@ -467,14 +467,14 @@ def populate_divbrowse(
     help="""Log Level to output messages. (default: INFO)""",
 )
 def populate_gcv(  # pylint: disable=too-many-arguments,too-many-positional-arguments
-    instances, from_github, out_dir, datastore_url, log_file, log_level
+    sources, from_github, out_dir, datastore_url, log_file, log_level
 ):
     """CLI entry for populate-gcv
 
-    Writes, offline from a datastore-metadata checkout, each GCV instance in gcv.yml as
-    gcv-docker-compose's gcvctl runs it: instances/<name>.env and the load scripts
-    redis_loader runs under data/<name>/. A member that can't be loaded from published
-    files stops the command without writing anything.
+    Writes, offline from a datastore-metadata checkout, each source of the federated GCV
+    in gcv.yml as gcv-docker-compose's gcvctl runs it: its entry in instances.yaml and
+    the load scripts redis_loader runs under data/<id>/. A member that can't be loaded
+    from published files stops the command without writing anything.
     """
     logger = setup_logging(log_file, log_level, "populate-gcv")
     if not os.path.isdir(from_github):
@@ -486,11 +486,11 @@ def populate_gcv(  # pylint: disable=too-many-arguments,too-many-positional-argu
     ).build()
     try:
         config = gcv.load_config()
-        planned = gcv.plan(index, config, instances)
+        planned = gcv.plan(index, config, sources)
     except gcv.GcvError as err:
         logger.error("not writing %s:\n%s", out_dir, err)
-        raise click.ClickException(f"cannot build GCV instances:\n{err}") from err
+        raise click.ClickException(f"cannot build GCV sources:\n{err}") from err
     written = gcv.render(planned, config, out_dir)
     logger.info(
-        "wrote %s files for %s instances to %s", len(written), len(planned), out_dir
+        "wrote %s files for %s sources to %s", len(written), len(planned), out_dir
     )

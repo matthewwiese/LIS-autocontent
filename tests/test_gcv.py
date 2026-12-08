@@ -1,11 +1,10 @@
-"""populate-gcv: plan instances from a checkout, validate them, render their overlays.
+"""populate-gcv: plan federated GCV sources from a checkout, validate them, render them.
 
 The rendered tree is compared with tests/data/gcv/. After an intended change, run
 `LIS_UPDATE_EXPECTED=1 pytest tests/test_gcv.py` and review the diff.
 """
 
 import gzip
-import json
 import logging
 import os
 
@@ -67,12 +66,12 @@ def fixture_checkout(tmp_path, write):
     return root
 
 
-def _config(tmp_path, instances, **top):
-    """A gcv.yml with ``instances``, written and loaded."""
+def _config(tmp_path, sources, **top):
+    """A gcv.yml with ``sources``, written and loaded."""
     config = {
         "template": "v2.7.0-c0",
-        "env": {"DOMAIN": "localhost"},
-        "instances": instances,
+        "domain": "localhost",
+        "sources": sources,
         **top,
     }
     path = tmp_path / "gcv.yml"
@@ -81,12 +80,12 @@ def _config(tmp_path, instances, **top):
     return gcv.load_config(str(path))
 
 
-def _instance(members, family="legfed_v1_0", profile="services", **env):
-    return {"profile": profile, "family": family, "env": env, "members": members}
+def _source(members, family="legfed_v1_0", name="A source", **keys):
+    return {"name": name, "family": family, **keys, "members": members}
 
 
-def _plan(checkout, config, names=None):
-    return gcv.plan(DatastoreIndex(checkout, datastore_url=URL).build(), config, names)
+def _plan(checkout, config, ids=None):
+    return gcv.plan(DatastoreIndex(checkout, datastore_url=URL).build(), config, ids)
 
 
 def _problems(checkout, config):
@@ -96,9 +95,9 @@ def _problems(checkout, config):
 
 
 def test_a_member_loads_its_gene_models_families_and_genome_index(checkout, tmp_path):
-    config = _config(tmp_path, {"glycine": _instance([SOY])})
-    (instance,) = _plan(checkout, config)
-    (load,) = instance.loads
+    config = _config(tmp_path, {"glycine": _source([SOY])})
+    (source,) = _plan(checkout, config)
+    (load,) = source.loads
     assert (load.genus, load.species, load.strain) == ("Glycine", "max", "Wm82")
     assert load.fai_url == (
         f"{URL}/Glycine/max/genomes/Wm82.gnm4.4PTR/"
@@ -115,10 +114,10 @@ def test_a_member_loads_its_gene_models_families_and_genome_index(checkout, tmp_
     assert load.rename is None
 
 
-def test_the_instance_family_picks_the_family_file(checkout, tmp_path):
-    config = _config(tmp_path, {"glycine_fam3": _instance([SOY], family="legume.fam3")})
-    (instance,) = _plan(checkout, config)
-    assert instance.loads[0].gfa_url.endswith(".legume.fam3.VLMQ.gfa.tsv.gz")
+def test_the_source_family_picks_the_family_file(checkout, tmp_path):
+    config = _config(tmp_path, {"glycine-fam3": _source([SOY], family="legume.fam3")})
+    (source,) = _plan(checkout, config)
+    assert source.loads[0].gfa_url.endswith(".legume.fam3.VLMQ.gfa.tsv.gz")
 
 
 def test_family_files_in_subdirectories_are_ignored(checkout, tmp_path, write):
@@ -130,9 +129,9 @@ def test_family_files_in_subdirectories_are_ignored(checkout, tmp_path, write):
         text
         + _checksum("bad_gene/glyma.Wm82.gnm4.ann1.T8TQ.legfed_v1_0.M65K.gfa.tsv.gz"),
     )
-    config = _config(tmp_path, {"glycine": _instance([SOY])})
-    (instance,) = _plan(checkout, config)
-    assert "/bad_gene/" not in instance.loads[0].gfa_url
+    config = _config(tmp_path, {"glycine": _source([SOY])})
+    (source,) = _plan(checkout, config)
+    assert "/bad_gene/" not in source.loads[0].gfa_url
 
 
 def test_a_derived_gff3_beside_the_gene_models_is_not_taken_for_them(
@@ -146,9 +145,9 @@ def test_a_derived_gff3_beside_the_gene_models_is_not_taken_for_them(
         text
         + _checksum("glyma.Wm82.gnm4.ann1.T8TQ.gene_models_main.gcv_genes.gff3.gz"),
     )
-    config = _config(tmp_path, {"glycine": _instance([SOY])})
-    (instance,) = _plan(checkout, config)
-    assert instance.loads[0].gene_gff_url.endswith(".T8TQ.gene_models_main.gff3.gz")
+    config = _config(tmp_path, {"glycine": _source([SOY])})
+    (source,) = _plan(checkout, config)
+    assert source.loads[0].gene_gff_url.endswith(".T8TQ.gene_models_main.gff3.gz")
 
 
 def test_a_genome_whose_checksum_lacks_its_fai_is_refused(tmp_path, write):
@@ -161,74 +160,110 @@ def test_a_genome_whose_checksum_lacks_its_fai_is_refused(tmp_path, write):
         ["Wm82.gnm4.ann1.T8TQ"],
         fai=False,
     )
-    config = _config(tmp_path, {"glycine": _instance([SOY])})
+    config = _config(tmp_path, {"glycine": _source([SOY])})
     assert "lists no glyma.Wm82.gnm4.4PTR.genome_main.fna.gz.fai" in _problems(
         root, config
     )
 
 
 def test_two_annotations_of_one_assembly_need_renamed_chromosomes(checkout, tmp_path):
-    config = _config(tmp_path, {"lis": _instance([COWPEA_ANN1, COWPEA_ANN2])})
+    config = _config(tmp_path, {"lis": _source([COWPEA_ANN1, COWPEA_ANN2])})
     assert "share assembly IT97K-499-35.gnm1.QnBW" in _problems(checkout, config)
 
 
 def test_renamed_chromosomes_carry_the_annotation_version(checkout, tmp_path):
     members = [{"path": COWPEA_ANN1, "rename_chromosomes": True}, COWPEA_ANN2]
-    config = _config(tmp_path, {"lis": _instance(members)})
-    (instance,) = _plan(checkout, config)
-    assert [load.rename for load in instance.loads] == [("gnm1", "gnm1.ann1"), None]
+    config = _config(tmp_path, {"lis": _source(members)})
+    (source,) = _plan(checkout, config)
+    assert [load.rename for load in source.loads] == [("gnm1", "gnm1.ann1"), None]
 
 
 def test_every_problem_is_reported_at_once(checkout, tmp_path):
     members = [SOY, SOY, "Glycine/max/annotations/Absent.gnm1.ann1.XXXX"]
-    config = _config(tmp_path, {"glycine": _instance(members, family="legfed_v9")})
+    config = _config(tmp_path, {"glycine": _source(members, family="legfed_v9")})
     problems = _problems(checkout, config)
     assert "listed more than once" in problems
     assert "no such collection" in problems
     assert "0 legfed_v9 family files" in problems
 
 
-def test_only_the_named_instances_are_planned(checkout, tmp_path):
+def test_only_the_named_sources_are_planned(checkout, tmp_path):
     config = _config(
         tmp_path,
-        {"glycine": _instance([SOY]), "lis": _instance([COWPEA_ANN2])},
+        {"glycine": _source([SOY]), "lis": _source([COWPEA_ANN2])},
     )
-    assert [i.name for i in _plan(checkout, config, ["lis"])] == ["lis"]
-    with pytest.raises(gcv.GcvError, match="no instance vigna"):
+    assert [s.id for s in _plan(checkout, config, ["lis"])] == ["lis"]
+    with pytest.raises(gcv.GcvError, match="no source vigna"):
         _plan(checkout, config, ["vigna"])
 
 
-def test_the_config_refuses_uppercase_names_and_derived_keys(tmp_path):
-    with pytest.raises(gcv.GcvError, match="must be lowercase"):
-        _config(tmp_path, {"Glycine": _instance([SOY])})
-    for key in ("COMPOSE_PROJECT_NAME", "MICROSERVICES_PATH", "GCV_PATH", "RDB_URL"):
-        with pytest.raises(gcv.GcvError, match=f"sets {key}"):
-            _config(tmp_path, {"a": _instance([SOY])}, env={key: "x"})
+def test_the_config_refuses_ids_gcvctl_cannot_route(tmp_path):
+    for sid in ("Glycine", "lis_fam3", "lis-", "proxy-", "all", "redis"):
+        with pytest.raises(gcv.GcvError, match="lowercase words joined by -"):
+            _config(tmp_path, {sid: _source([SOY])})
+
+
+def test_the_config_refuses_the_per_instance_keys_of_old(tmp_path):
+    with pytest.raises(gcv.GcvError, match="unknown keys profile"):
+        _config(tmp_path, {"lis": {**_source([SOY]), "profile": "all"}})
+    with pytest.raises(gcv.GcvError, match="unknown keys env"):
+        _config(tmp_path, {"lis": _source([SOY])}, env={"DOMAIN": "localhost"})
+    with pytest.raises(gcv.GcvError, match="needs a name"):
+        _config(tmp_path, {"lis": {"family": "legfed_v1_0", "members": [SOY]}})
 
 
 def test_the_packaged_config_is_valid():
-    assert gcv.load_config()["instances"]
-    assert gcv.load_app_config()["servers"]
+    sources = gcv.load_config()["sources"]
+    assert {"lis", "lis-fam3", "glycine", "glycine-fam3"} <= set(sources)
+    assert sources["lis-fam3"]["family_base"] == "Legume.fam3"
 
 
-def test_an_instance_web_app_calls_its_own_microservices(checkout, tmp_path):
-    config = _config(tmp_path, {"cicer": _instance([SOY], profile="all")})
-    (instance,) = _plan(checkout, config)
-    env = gcv.env_file(instance)
-    assert "GCV_PATH=/cicer/gcv/\n" in env
-    assert "GCV_CONFIG=./data/cicer/config.json\n" in env
-    app = json.loads(gcv.app_config(instance, gcv.load_app_config()))
-    urls = {key: app["servers"][0][key]["url"] for key in gcv.APP_SERVICES}
-    assert urls["chromosome"] == "/cicer/chromosome/grpc-web"
-    assert all(url.startswith("/cicer/") for url in urls.values())
+def test_the_family_base_defaults_to_the_family(checkout, tmp_path):
+    config = _config(
+        tmp_path,
+        {
+            "glycine": _source([SOY]),
+            "glycine-fam3": _source(
+                [SOY], family="legume.fam3", family_base="Legume.fam3"
+            ),
+        },
+    )
+    assert [s.family_base for s in _plan(checkout, config)] == [
+        "legfed_v1_0",
+        "Legume.fam3",
+    ]
 
 
-def test_a_services_instance_has_no_web_app(checkout, tmp_path):
-    config = _config(tmp_path, {"glycine": _instance([SOY])})
-    (instance,) = _plan(checkout, config)
-    assert "GCV_PATH" not in gcv.env_file(instance)
-    written = gcv.render([instance], config, str(tmp_path / "gcv"))
-    assert not any(path.endswith("config.json") for path in written)
+def test_each_source_is_an_inventory_entry_gcvctl_reads(checkout, tmp_path):
+    config = _config(
+        tmp_path,
+        {
+            "lis": _source([SOY], name="LIS"),
+            "lis-fam3": _source(
+                [SOY],
+                name="LIS fam3",
+                family="legume.fam3",
+                family_base="Legume.fam3",
+                snapshot=True,
+            ),
+        },
+        start_period="120s",
+    )
+    document = yaml.safe_load(gcv.inventory(_plan(checkout, config)))
+    assert document == {
+        "instances": {
+            "lis": {
+                "name": "LIS",
+                "familyBase": "legfed_v1_0",
+                "redis": {"startPeriod": "120s"},
+            },
+            "lis-fam3": {
+                "name": "LIS fam3",
+                "familyBase": "Legume.fam3",
+                "redis": {"requireExisting": True, "startPeriod": "120s"},
+            },
+        }
+    }
 
 
 def test_the_rendered_tree_matches_the_reference(checkout, tmp_path):
@@ -236,9 +271,10 @@ def test_the_rendered_tree_matches_the_reference(checkout, tmp_path):
     config = _config(
         tmp_path,
         {
-            "glycine": _instance([SOY]),
-            "lis": _instance(members, profile="all"),
+            "glycine": _source([SOY], name="Glycine"),
+            "lis": _source(members, name="LIS"),
         },
+        start_period="120s",
     )
     out = tmp_path / "gcv"
     written = gcv.render(_plan(checkout, config), config, str(out))
@@ -258,12 +294,7 @@ def test_the_rendered_tree_matches_the_reference(checkout, tmp_path):
         with open(expected, encoding="utf-8") as handle:
             assert text == handle.read(), relative
     assert os.access(out / "data/lis/docker-entrypoint-initdb.d/10-load.sh", os.X_OK)
-
-
-def test_each_instance_is_served_at_its_own_path(checkout, tmp_path):
-    config = _config(tmp_path, {"lis": _instance([SOY]), "lis_fam3": _instance([SOY])})
-    instances = _plan(checkout, config)
-    assert "MICROSERVICES_PATH=/lis_fam3\n" in gcv.env_file(instances[1])
+    assert not any(path.endswith((".env", "config.json")) for path in written)
 
 
 def _catalog(checkout, config):
@@ -271,62 +302,66 @@ def _catalog(checkout, config):
     return gcv.catalog_section(index, config, logging.getLogger("test"))
 
 
-def test_the_catalog_places_each_annotation_an_instance_loads(checkout, tmp_path):
+def test_the_catalog_places_each_annotation_a_source_loads(checkout, tmp_path):
     members = [{"path": COWPEA_ANN1, "rename_chromosomes": True}, COWPEA_ANN2]
-    config = _config(tmp_path, {"vigna": _instance(members, profile="all")})
-    instances, placements = _catalog(checkout, config)
-    assert instances == {
+    config = _config(tmp_path, {"vigna": _source(members, name="Vigna")})
+    sources, placements = _catalog(checkout, config)
+    assert sources == {
         "vigna": {
-            "url": "https://localhost/vigna/gcv/",
-            "source": "lis",
+            "name": "Vigna",
+            "family_base": "legfed_v1_0",
             "status": "ok",
-            "family": "legfed_v1_0",
-            "services": "https://localhost/vigna/",
+            "url": "https://localhost/",
+            "services": "https://localhost/api/vigna/",
         }
     }
-    placed = [{"instance": "vigna", "source": "lis"}]
+    placed = [{"source": "vigna"}]
     assert placements == {COWPEA_ANN1: placed, COWPEA_ANN2: placed}
 
 
-def test_an_instance_that_cannot_be_planned_is_unavailable_and_places_nothing(
+def test_a_source_that_cannot_be_planned_is_unavailable_and_places_nothing(
     checkout, tmp_path
 ):
     absent = "Glycine/max/annotations/Absent.gnm1.ann1.XXXX"
     config = _config(
         tmp_path,
-        {
-            "glycine": _instance([SOY, absent], profile="all"),
-            "vigna": _instance([COWPEA_ANN2], profile="all"),
-        },
+        {"glycine": _source([SOY, absent]), "vigna": _source([COWPEA_ANN2])},
     )
-    instances, placements = _catalog(checkout, config)
-    assert instances["glycine"]["status"] == "unavailable"
-    assert "no such collection" in instances["glycine"]["detail"]
-    assert instances["vigna"]["status"] == "ok"
+    sources, placements = _catalog(checkout, config)
+    assert sources["glycine"]["status"] == "unavailable"
+    assert "no such collection" in sources["glycine"]["detail"]
+    assert sources["vigna"]["status"] == "ok"
     assert list(placements) == [COWPEA_ANN2]
 
 
-def test_an_instance_without_the_web_app_is_not_catalogued(checkout, tmp_path):
-    config = _config(tmp_path, {"glycine": _instance([SOY])})
-    assert _catalog(checkout, config) == ({}, {})
+def test_a_snapshot_source_is_unavailable_and_places_nothing(checkout, tmp_path):
+    config = _config(
+        tmp_path,
+        {"lis-fam3": _source([SOY], snapshot=True), "lis": _source([SOY])},
+    )
+    sources, placements = _catalog(checkout, config)
+    assert sources["lis-fam3"]["status"] == "unavailable"
+    assert "existing database" in sources["lis-fam3"]["detail"]
+    assert placements == {SOY: [{"source": "lis"}]}
 
 
 def test_the_catalog_records_gcv_only_when_given_a_gcv_yml(checkout, tmp_path):
-    _config(tmp_path, {"glycine": _instance([SOY], profile="all")})
+    _config(tmp_path, {"glycine": _source([SOY])})
     document = CatalogBuilder(checkout, gcv_config=str(tmp_path / "gcv.yml")).build()
-    assert document["gcv_instances"]["glycine"]["status"] == "ok"
-    soy = next(c for c in document["collections"] if c["path"] == SOY)
-    assert soy["gcv"] == [{"instance": "glycine", "source": "lis"}]
-    document = CatalogBuilder(checkout).build()
+    assert document["gcv_sources"]["glycine"]["status"] == "ok"
     assert "gcv_instances" not in document
+    soy = next(c for c in document["collections"] if c["path"] == SOY)
+    assert soy["gcv"] == [{"source": "glycine"}]
+    document = CatalogBuilder(checkout).build()
+    assert "gcv_sources" not in document
     assert all("gcv" not in c for c in document["collections"])
 
 
 def test_an_unreadable_gcv_yml_leaves_gcv_out_of_the_catalog(checkout, tmp_path):
     bad = tmp_path / "bad.yml"
-    bad.write_text("instances: [")
+    bad.write_text("sources: [")
     document = CatalogBuilder(checkout, gcv_config=str(bad)).build()
-    assert "gcv_instances" not in document
+    assert "gcv_sources" not in document
 
 
 def test_chromosomes_span_each_fai_sequence(tmp_path):
