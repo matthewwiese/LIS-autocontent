@@ -114,6 +114,7 @@ class CatalogBuilder:
             "taxa": index.taxa,
             "pairwise": index.pairwise,
             "gene_symbols": index.gene_symbols,
+            "gene_functions": index.gene_functions,
         }
         if instances is not None:
             document["jbrowse_instances"] = instances

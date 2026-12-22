@@ -35,7 +35,7 @@ datastore-metadata mirrors the Data Store's tree, holding only metadata:
     MANIFEST.<collection>.yml     per-file descriptions and applications
     BUSCO/*.short_summary.json    completeness and assembly metrics
 <Genus>/{GENUS,<species>}/about_this_collection/description_*.yml   taxon metadata
-<Genus>/<species>/gene_functions/<abbrev>.traits.yml                curated gene symbols
+<Genus>/<species>/gene_functions/<abbrev>.traits.yml                Gene Function Registry records
 ```
 
 ### Two pipelines
@@ -70,7 +70,8 @@ of `README_FIELDS` (the catalog's). A test enforces it.
    (`Wm82.gnm4.ann1.T8TQ` -> `Wm82.gnm4`) and copies `INHERITED_FIELDS` such as
    `chromosome_prefix` down from the parent genome.
 6. **Store-wide passes.** `pairwise_relationships` (genome pairs parsed from filenames by
-   `PAIRWISE_PATTERN`), `descriptions` (taxa), `curated_symbols`, then `count` for stats.
+   `PAIRWISE_PATTERN`), `descriptions` (taxa), `curated_symbols` and `curated_functions` (whole registry
+   records, curators left out), then `count` for stats.
 
 Query the built index with `select`, `sibling`, `companion` and `orphan_collections`.
 

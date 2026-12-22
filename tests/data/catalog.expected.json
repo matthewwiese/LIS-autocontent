@@ -9,6 +9,7 @@
     "index_unknown": 1,
     "with_busco": 1,
     "curated_symbols": 3,
+    "gene_functions": 2,
     "described_taxa": 2,
     "pairwise_files": 1,
     "paired_genomes": 2,
@@ -62,6 +63,61 @@
         "gene": "glyma.Wm82.gnm4.ann1.Glyma.16G150700"
       }
     }
+  },
+  "gene_functions": {
+    "glyma": [
+      {
+        "gene": "glyma.Wm82.gnm4.ann1.Glyma.12G040000",
+        "symbols": [
+          "GmNARK",
+          "NTS-1"
+        ],
+        "confidence": 5,
+        "symbol_long": "Nodule autoregulation receptor kinase",
+        "classical_locus": "nts-1",
+        "pub_name": "Glyma12g04390",
+        "synopsis": "Demo nodulation phenotype",
+        "traits": [
+          {
+            "id": "TO:0000000",
+            "name": "nodule number",
+            "relation_id": "RO:0002212",
+            "relation": "negatively regulates"
+          },
+          {
+            "id": "GO:0009877",
+            "name": "nodulation",
+            "quality_id": "PATO:0000694",
+            "quality": "premature"
+          }
+        ],
+        "references": [
+          {
+            "citation": "First demo reference",
+            "doi": "10.1000/demo.first",
+            "pmid": 1
+          },
+          {
+            "citation": "Second demo reference",
+            "doi": "10.1000/demo.second"
+          }
+        ],
+        "comments": [
+          "Demo comment"
+        ]
+      },
+      {
+        "gene": "glyma.Wm82.gnm4.ann1.Glyma.16G150700",
+        "symbols": [
+          "GmFT2a"
+        ],
+        "references": [
+          {
+            "citation": "A reference without a DOI"
+          }
+        ]
+      }
+    ]
   },
   "collections": [
     {

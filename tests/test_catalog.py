@@ -59,14 +59,32 @@ EXPECTED_CATALOG = os.path.join(
 
 TRAITS = """---
 scientific_name: Glycine max
+classical_locus: nts-1
 gene_symbols:
   - GmNARK
   - NTS-1
+gene_symbol_long: Nodule autoregulation receptor kinase
+gene_model_pub_name: Glyma12g04390
 gene_model_full_id: glyma.Wm82.gnm4.ann1.Glyma.12G040000
+confidence: 5
+curators:
+  - Demo Curator
+comments:
+  - Demo comment
 phenotype_synopsis: Demo nodulation phenotype
+traits:
+  - entity_name: nodule number
+    entity: TO:0000000
+  - relation_name: negatively regulates
+    relation: RO:0002212
+  - entity_name: nodulation
+    entity: GO:0009877
+    quality_name: premature
+    quality: PATO:0000694
 references:
   - citation: First demo reference
     doi: 10.1000/demo.first
+    pmid: 1
   - citation: Second demo reference
     doi: 10.1000/demo.second
 ---
@@ -133,6 +151,75 @@ def test_the_document_matches_the_reviewed_expected_output(metadata_dir, write):
         pytest.skip(f"regenerated {EXPECTED_CATALOG}; review the diff")
     with open(EXPECTED_CATALOG, encoding="utf-8") as handle:
         assert document == json.load(handle)
+
+
+def test_gene_functions_carry_each_registry_record_without_curators(
+    metadata_dir, write
+):
+    """Every record is kept whatever its confidence; curators never reach the catalog."""
+    _complete_the_tree(metadata_dir, write)
+    functions = CatalogBuilder(metadata_dir).build()["gene_functions"]["glyma"]
+    assert [f["gene"] for f in functions] == [
+        "glyma.Wm82.gnm4.ann1.Glyma.12G040000",
+        "glyma.Wm82.gnm4.ann1.Glyma.16G150700",
+    ]
+    assert functions[0] == {
+        "gene": "glyma.Wm82.gnm4.ann1.Glyma.12G040000",
+        "symbols": ["GmNARK", "NTS-1"],
+        "confidence": 5,
+        "symbol_long": "Nodule autoregulation receptor kinase",
+        "classical_locus": "nts-1",
+        "pub_name": "Glyma12g04390",
+        "synopsis": "Demo nodulation phenotype",
+        "traits": [
+            {
+                "id": "TO:0000000",
+                "name": "nodule number",
+                "relation_id": "RO:0002212",
+                "relation": "negatively regulates",
+            },
+            {
+                "id": "GO:0009877",
+                "name": "nodulation",
+                "quality_id": "PATO:0000694",
+                "quality": "premature",
+            },
+        ],
+        "references": [
+            {
+                "citation": "First demo reference",
+                "doi": "10.1000/demo.first",
+                "pmid": 1,
+            },
+            {"citation": "Second demo reference", "doi": "10.1000/demo.second"},
+        ],
+        "comments": ["Demo comment"],
+    }
+
+
+def test_gene_function_gaps_are_kept_and_warned(metadata_dir, write, caplog):
+    """A misnamed key keeps the accession and warns; a qualifier with no entity before
+    it, and a record with no gene, are dropped."""
+    write(
+        os.path.join(metadata_dir, "Pisum/sativum/gene_functions/pissa.traits.yml"),
+        "---\ngene_symbols: [Le]\ngene_model_full_id: pissa.Cameor.gnm1.ann1.Psat5g299720"
+        "\nconfidence: 9\ntraits:\n  - relation: RO:0002212\n"
+        "  - enitity_name: plant height\n    entity: TO:0000207\n"
+        "---\ngene_symbols: [X]\n",
+    )
+    functions = CatalogBuilder(metadata_dir).build()["gene_functions"]
+    assert functions["pissa"] == [
+        {
+            "gene": "pissa.Cameor.gnm1.ann1.Psat5g299720",
+            "symbols": ["Le"],
+            "traits": [{"id": "TO:0000207"}],
+        }
+    ]
+    assert "confidence 9" in caplog.text
+    assert "unknown keys ['enitity_name']" in caplog.text
+    assert "TO:0000207 has no entity_name" in caplog.text
+    assert "follows no entity, dropped" in caplog.text
+    assert "names no gene_model_full_id" in caplog.text
 
 
 def test_document_carries_schema_and_build_stamp(catalog):

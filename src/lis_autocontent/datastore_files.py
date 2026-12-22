@@ -105,6 +105,24 @@ PAIRWISE_PATTERN = re.compile(
 
 EMPTY_VALUES = (None, "", [], {})
 
+# Gene Function Registry files and fields; curators are left out of the catalog.
+TRAITS_SUFFIX = ".traits.yml"
+FUNCTION_TEXT_FIELDS = (
+    ("gene_symbol_long", "symbol_long"),
+    ("classical_locus", "classical_locus"),
+    ("gene_model_pub_name", "pub_name"),
+    ("phenotype_synopsis", "synopsis"),
+)
+TRAIT_FIELDS = (
+    ("entity", "id"),
+    ("entity_name", "name"),
+    ("relation", "relation_id"),
+    ("relation_name", "relation"),
+    ("quality", "quality_id"),
+    ("quality_name", "quality"),
+)
+REFERENCE_FIELDS = ("citation", "doi", "pmid")
+
 
 @dataclass
 class DatastoreFiles:  # pylint: disable=too-many-instance-attributes
@@ -241,6 +259,7 @@ class DatastoreIndex:  # pylint: disable=too-many-instance-attributes,too-many-p
         "index_unknown",
         "with_busco",
         "curated_symbols",
+        "gene_functions",
         "described_taxa",
         "pairwise_files",
         "paired_genomes",
@@ -260,6 +279,7 @@ class DatastoreIndex:  # pylint: disable=too-many-instance-attributes,too-many-p
         self.collections = {}  # collection path -> DatastoreCollection, sorted by path
         self.taxa = {}
         self.gene_symbols = {}
+        self.gene_functions = {}
         self.pairwise = []
         self.stats = dict.fromkeys(self.STAT_KEYS, 0)
 
@@ -758,46 +778,137 @@ class DatastoreIndex:  # pylint: disable=too-many-instance-attributes,too-many-p
                 out[key] = record
         return out
 
-    def curated_symbols(self):
-        """Curated gene symbol -> gene, from ``gene_functions/<abbrev>.traits.yml``.
+    def _traits_documents(self):
+        """(abbrev, file name, record) for each record in ``gene_functions/*.traits.yml``.
 
         Walked separately, as these directories hold no collection metadata.
         """
-        symbols = {}
-        for dirpath, _dirnames, filenames in os.walk(str(self.root)):
+        for dirpath, _dirnames, filenames in sorted(os.walk(str(self.root))):
             if os.sep + ".git" in dirpath or not dirpath.endswith("gene_functions"):
                 continue
             for name in sorted(filenames):
-                if not name.endswith(".traits.yml"):
+                if not name.endswith(TRAITS_SUFFIX):
                     continue
-                abbrev = name[: -len(".traits.yml")]
                 text = self._read_text(os.path.join(dirpath, name))
                 try:
                     docs = list(yaml.safe_load_all(text))
                 except yaml.YAMLError as err:
                     self.logger.warning("could not parse %s: %s", name, err)
                     continue
-                index = symbols.setdefault(abbrev, {})
                 for doc in docs:
-                    if not isinstance(doc, dict):
-                        continue
-                    gene = (doc.get("gene_model_full_id") or "").strip()
-                    if not gene:
-                        continue
-                    dois = [
-                        ref.get("doi")
-                        for ref in (doc.get("references") or [])
-                        if isinstance(ref, dict) and ref.get("doi")
-                    ]
-                    entry = {"gene": gene}
-                    if dois:
-                        entry["doi"] = dois[0]
-                    synopsis = (doc.get("phenotype_synopsis") or "").strip()
-                    if synopsis:
-                        entry["synopsis"] = synopsis
-                    for symbol in doc.get("gene_symbols") or []:
-                        index[str(symbol).strip().lower()] = entry
+                    if isinstance(doc, dict):
+                        yield name[: -len(TRAITS_SUFFIX)], name, doc
+
+    def curated_symbols(self):
+        """Curated gene symbol -> gene, from ``gene_functions/<abbrev>.traits.yml``."""
+        symbols = {}
+        for abbrev, _name, doc in self._traits_documents():
+            index = symbols.setdefault(abbrev, {})
+            gene = (doc.get("gene_model_full_id") or "").strip()
+            if not gene:
+                continue
+            dois = [
+                ref.get("doi")
+                for ref in (doc.get("references") or [])
+                if isinstance(ref, dict) and ref.get("doi")
+            ]
+            entry = {"gene": gene}
+            if dois:
+                entry["doi"] = dois[0]
+            synopsis = (doc.get("phenotype_synopsis") or "").strip()
+            if synopsis:
+                entry["synopsis"] = synopsis
+            for symbol in doc.get("gene_symbols") or []:
+                index[str(symbol).strip().lower()] = entry
         return {k: v for k, v in symbols.items() if v}
+
+    def curated_functions(self):
+        """Every Gene Function Registry record, by species abbreviation.
+
+        All confidence levels are kept; consumers choose their own cut-off.
+        """
+        functions = {}
+        for abbrev, name, doc in self._traits_documents():
+            record = self.function_record(doc, name)
+            if record:
+                functions.setdefault(abbrev, []).append(record)
+        for records in functions.values():
+            records.sort(key=lambda r: (r["gene"], r["symbols"][:1]))
+        return functions
+
+    def function_record(self, doc, name):
+        """One registry record in catalog form, or None without a gene; warns on gaps."""
+        gene = str(doc.get("gene_model_full_id") or "").strip()
+        if not gene:
+            self.logger.warning("%s: a record names no gene_model_full_id", name)
+            return None
+        record = {
+            "gene": gene,
+            "symbols": [str(s).strip() for s in doc.get("gene_symbols") or [] if s],
+        }
+        confidence = doc.get("confidence")
+        if isinstance(confidence, int) and 1 <= confidence <= 5:
+            record["confidence"] = confidence
+        else:
+            self.logger.warning("%s: %s has confidence %r", name, gene, confidence)
+        for source, key in FUNCTION_TEXT_FIELDS:
+            value = str(doc.get(source) or "").strip()
+            if value:
+                record[key] = value
+        traits = self.function_traits(doc.get("traits") or [], name, gene)
+        if traits:
+            record["traits"] = traits
+        references = [
+            {k: r[k] for k in REFERENCE_FIELDS if r.get(k) not in EMPTY_VALUES}
+            for r in doc.get("references") or []
+            if isinstance(r, dict)
+        ]
+        if any(references):
+            record["references"] = [r for r in references if r]
+        comments = [str(c).strip() for c in doc.get("comments") or [] if c]
+        if comments:
+            record["comments"] = comments
+        return record
+
+    def function_traits(self, items, name, gene):
+        """Traits as {id, name, relation, relation_id, quality, quality_id}; warns on gaps.
+
+        The registry's template puts a relation or quality in its own item after the
+        entity it qualifies, so such an item joins the entity before it.
+        """
+        traits = []
+        for item in items:
+            if not isinstance(item, dict):
+                self.logger.warning(
+                    "%s: %s has a trait that is not a mapping", name, gene
+                )
+                continue
+            out = {
+                key: str(item[source]).strip()
+                for source, key in TRAIT_FIELDS
+                if item.get(source) not in EMPTY_VALUES
+            }
+            unknown = sorted(set(item) - {source for source, _key in TRAIT_FIELDS})
+            if unknown:
+                self.logger.warning(
+                    "%s: %s trait has unknown keys %s", name, gene, unknown
+                )
+            if "id" in out:
+                if "name" not in out:
+                    self.logger.warning(
+                        "%s: %s trait %s has no entity_name", name, gene, out["id"]
+                    )
+                traits.append(out)
+            elif out and traits and not set(out) & set(traits[-1]):
+                traits[-1].update(out)
+            elif out:
+                self.logger.warning(
+                    "%s: %s trait qualifier %s follows no entity, dropped",
+                    name,
+                    gene,
+                    out,
+                )
+        return traits
 
     def count(self):
         """Fill in the build diagnostics that summarise the finished index."""
@@ -812,6 +923,7 @@ class DatastoreIndex:  # pylint: disable=too-many-instance-attributes,too-many-p
             # Counts parsed summaries, whether or not the catalog emits them.
             stats["with_busco"] += collection.busco is not None
         stats["curated_symbols"] = sum(len(v) for v in self.gene_symbols.values())
+        stats["gene_functions"] = sum(len(v) for v in self.gene_functions.values())
         stats["described_taxa"] = len(self.taxa)
         stats["pairwise_files"] = len(self.pairwise)
         stats["paired_genomes"] = len(
@@ -833,6 +945,7 @@ class DatastoreIndex:  # pylint: disable=too-many-instance-attributes,too-many-p
         self.pairwise = self.pairwise_relationships()
         self.taxa = self.descriptions()
         self.gene_symbols = self.curated_symbols()
+        self.gene_functions = self.curated_functions()
         self.count()
         self.logger.info(
             "Indexed %s files across %s collections",
