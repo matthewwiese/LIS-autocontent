@@ -15,8 +15,6 @@ python -u "$inputs" chromosomes \
   "$work/chromosomes.gff3"
 python -u "$inputs" genes \
   https://data.legumeinfo.org/Glycine/max/annotations/Wm82.gnm4.ann1.T8TQ/glyma.Wm82.gnm4.ann1.T8TQ.gene_models_main.gff3.gz \
-  https://data.legumeinfo.org/Glycine/max/annotations/Wm82.gnm4.ann1.T8TQ/glyma.Wm82.gnm4.ann1.T8TQ.noncoding.gff3.gz \
-  https://data.legumeinfo.org/Glycine/max/annotations/Wm82.gnm4.ann1.T8TQ/glyma.Wm82.gnm4.ann1.T8TQ.low_quality_genes.gff3.gz \
   "$work/genes.gff3" \
   --families https://data.legumeinfo.org/Glycine/max/annotations/Wm82.gnm4.ann1.T8TQ/glyma.Wm82.gnm4.ann1.T8TQ.legfed_v1_0.M65K.gfa.tsv.gz "$work/families.tsv"
 python -u -m redis_loader --load-type append gff \

@@ -3,15 +3,14 @@
 Runs inside the redis_loader container, on the standard library alone:
 
     gcv_inputs.py chromosomes <genome .fai> <out.gff3> [--rename OLD NEW]
-    gcv_inputs.py genes <gene_models_main.gff3.gz> [<more.gff3.gz>...] <out.gff3>
+    gcv_inputs.py genes <gene_models_main.gff3.gz> <out.gff3>
         [--families <family .gfa.tsv.gz> <out.tsv>] [--rename OLD NEW]
 
-Sources are local paths or URLs, gunzipped when their names end in .gz. genes merges
-its sources in order, keeping the first gene of each ID. --families also copies a family
-file with each mRNA in its first column replaced by the mRNA's gene: redis_loader matches
-that column to gene IDs, and some family files list mRNAs. --rename replaces the first
-``.OLD.`` in every sequence name, so that two annotations of one assembly load onto
-distinct chromosomes.
+Sources are local paths or URLs, gunzipped when their names end in .gz. --families also
+copies a family file with each mRNA in its first column replaced by the mRNA's gene:
+redis_loader matches that column to gene IDs, and some family files list mRNAs. --rename
+replaces the first ``.OLD.`` in every sequence name, so that two annotations of one
+assembly load onto distinct chromosomes.
 """
 
 import argparse
@@ -87,15 +86,12 @@ def transcript_gene(attributes):
     )
 
 
-def gene_rows(lines, rename=None, seen=None, transcripts=None):
+def gene_rows(lines, rename=None, transcripts=None):
     """The GFF3's gene lines, up to any ##FASTA, with their sequences renamed.
 
-    A gene whose ID is in ``seen`` is skipped, and each kept ID is added to it, so
-    files merged through one set yield each gene once. Each mRNA's gene is recorded in
-    ``transcripts``, by the mRNA's ID.
+    Each mRNA's gene is recorded in ``transcripts``, by the mRNA's ID.
     """
     rename_seqid = renamer(rename)
-    seen = set() if seen is None else seen
     transcripts = {} if transcripts is None else transcripts
     for line in lines:
         if line.startswith("##FASTA"):
@@ -110,11 +106,6 @@ def gene_rows(lines, rename=None, seen=None, transcripts=None):
             continue
         if fields[2] != "gene":
             continue
-        found = ID_ATTRIBUTE.search(fields[8])
-        if found:
-            if found.group("id") in seen:
-                continue
-            seen.add(found.group("id"))
         fields[0] = rename_seqid(fields[0])
         yield "\t".join(fields) + "\n"
 
@@ -129,18 +120,17 @@ def family_rows(lines, transcripts):
             yield transcripts.get(first, first) + tab + rest
 
 
-def read_rows(kind, sources, rename, transcripts=None):
-    """The GFF3 text for ``kind``; ValueError names the source it failed on."""
-    rows, seen = [GFF3_HEADER], set()
-    for source in sources:
-        try:
-            with open_text(source) as lines:
-                if kind == "chromosomes":
-                    rows.extend(chromosome_rows(lines, rename))
-                else:
-                    rows.extend(gene_rows(lines, rename, seen, transcripts))
-        except ValueError as err:
-            raise ValueError(f"{source}: {err}") from err
+def read_rows(kind, source, rename, transcripts=None):
+    """The GFF3 text for ``kind``; ValueError names the source."""
+    rows = [GFF3_HEADER]
+    try:
+        with open_text(source) as lines:
+            if kind == "chromosomes":
+                rows.extend(chromosome_rows(lines, rename))
+            else:
+                rows.extend(gene_rows(lines, rename, transcripts))
+    except ValueError as err:
+        raise ValueError(f"{source}: {err}") from err
     return "".join(rows)
 
 
@@ -157,18 +147,16 @@ def main(argv=None):
     """Command-line entry; exits non-zero, writing nothing, on a sequence it can't rename."""
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     parser.add_argument("kind", choices=("chromosomes", "genes"))
-    parser.add_argument("sources", nargs="+", metavar="source")
+    parser.add_argument("source")
     parser.add_argument("out")
     parser.add_argument("--families", nargs=2, metavar=("SOURCE", "OUT"))
     parser.add_argument("--rename", nargs=2, metavar=("OLD", "NEW"))
     args = parser.parse_args(argv)
-    if args.kind == "chromosomes" and len(args.sources) != 1:
-        parser.error("chromosomes reads one .fai")
     if args.kind == "chromosomes" and args.families:
         parser.error("--families goes with genes")
     transcripts = {}
     try:
-        texts = {args.out: read_rows(args.kind, args.sources, args.rename, transcripts)}
+        texts = {args.out: read_rows(args.kind, args.source, args.rename, transcripts)}
         if args.families:
             source, out = args.families
             texts[out] = read_families(source, transcripts)

@@ -23,11 +23,6 @@ URL = "https://data.legumeinfo.org"
 SOY = "Glycine/max/annotations/Wm82.gnm4.ann1.T8TQ"
 COWPEA_ANN1 = "Vigna/unguiculata/annotations/IT97K-499-35.gnm1.ann1.zb5D"
 COWPEA_ANN2 = "Vigna/unguiculata/annotations/IT97K-499-35.gnm1.ann2.FD7K"
-# Listed out of load order, which is noncoding first.
-SOY_EXTRAS = (
-    "glyma.Wm82.gnm4.ann1.T8TQ.low_quality_genes.gff3.gz",
-    "glyma.Wm82.gnm4.ann1.T8TQ.noncoding.gff3.gz",
-)
 
 
 def _checksum(*names):
@@ -160,27 +155,6 @@ def test_a_derived_gff3_beside_the_gene_models_is_not_taken_for_them(
     assert source.loads[0].gene_gff_url.endswith(".T8TQ.gene_models_main.gff3.gz")
 
 
-def test_a_member_also_loads_its_noncoding_and_low_quality_genes(
-    checkout, tmp_path, write
-):
-    _add_files(write, checkout, SOY, *SOY_EXTRAS)
-    _add_files(
-        write,
-        checkout,
-        SOY,
-        "glyma.Wm82.gnm4.ann1.T8TQ.iprscan.gff3.gz",
-        "bad_gene/glyma.Wm82.gnm4.ann1.T8TQ.noncoding.gff3.gz",
-    )
-    config = _config(
-        tmp_path, {"glycine": _source([SOY]), "lis": _source([COWPEA_ANN2])}
-    )
-    soy, cowpea = _plan(checkout, config)
-    assert soy.loads[0].extra_gene_gff_urls == tuple(
-        f"{URL}/{SOY}/{name}" for name in reversed(SOY_EXTRAS)
-    )
-    assert cowpea.loads[0].extra_gene_gff_urls == ()
-
-
 def test_a_genome_whose_checksum_lacks_its_fai_is_refused(tmp_path, write):
     root = str(tmp_path / "datastore-metadata")
     _assembly(
@@ -297,8 +271,7 @@ def test_each_source_is_an_inventory_entry_gcvctl_reads(checkout, tmp_path):
     }
 
 
-def test_the_rendered_tree_matches_the_reference(checkout, tmp_path, write):
-    _add_files(write, checkout, SOY, *SOY_EXTRAS)
+def test_the_rendered_tree_matches_the_reference(checkout, tmp_path):
     members = [{"path": COWPEA_ANN1, "rename_chromosomes": True}, COWPEA_ANN2]
     config = _config(
         tmp_path,
@@ -437,33 +410,6 @@ def test_a_sequence_without_the_renamed_token_fails_without_writing(tmp_path):
     with pytest.raises(SystemExit, match="unplaced has no .gnm1."):
         gcv_inputs.main(["chromosomes", str(fai), str(out), "--rename", "gnm1", "x"])
     assert not out.exists()
-
-
-def test_merged_genes_keep_the_first_gene_of_each_id(tmp_path):
-    seqid = "vigun.IT97K-499-35.gnm1.Vu01"
-    main = tmp_path / "main.gff3"
-    main.write_text(
-        f"{seqid}\tsrc\tgene\t1\t9\t.\t+\t.\tID=g1\n"
-        f"{seqid}\tsrc\tgene\t20\t29\t.\t+\t.\tID=g2;Name=main\n"
-    )
-    extra = tmp_path / "noncoding.gff3.gz"
-    with gzip.open(extra, "wt") as handle:
-        handle.write(
-            f"{seqid}\tsrc\tgene\t20\t29\t.\t+\t.\tID=g2;Name=extra\n"
-            f"{seqid}\tsrc\tpseudogene\t30\t39\t.\t+\t.\tID=p1\n"
-            f"{seqid}\tsrc\tgene\t40\t49\t.\t-\t.\tID=g3\n"
-        )
-    out = tmp_path / "genes.gff3"
-    gcv_inputs.main(
-        ["genes", str(main), str(extra), str(out), "--rename", "gnm1", "gnm1.ann1"]
-    )
-    renamed = "vigun.IT97K-499-35.gnm1.ann1.Vu01"
-    assert out.read_text().splitlines() == [
-        "##gff-version 3",
-        f"{renamed}\tsrc\tgene\t1\t9\t.\t+\t.\tID=g1",
-        f"{renamed}\tsrc\tgene\t20\t29\t.\t+\t.\tID=g2;Name=main",
-        f"{renamed}\tsrc\tgene\t40\t49\t.\t-\t.\tID=g3",
-    ]
 
 
 def test_a_family_file_listing_mrnas_is_keyed_by_their_genes(tmp_path):
