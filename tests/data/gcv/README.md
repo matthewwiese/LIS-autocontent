@@ -15,9 +15,12 @@ Merge `instances.yaml` into the checkout's inventory and copy `data/` into it, w
 ./gcvctl up                 # serve every source at /api/<source>/, and the viewer
 ```
 
-A source loaded here can be replaced by a released database: give its entry
-`redis.url` and `redis.sha256`. A snapshot source is served from the database already
-in `data/<source>/`, and its load script only records what a rebuild would load.
+A source can be served from a built database instead of loading it here: give its entry
+`redis.url`, and `redis.sha256` to pin that one database. A GitHub release asset given
+without `sha256` is followed: from gcv-docker-compose 7880df7, `./gcvctl up <source>`
+fetches it again whenever the digest GitHub records for it changes. A snapshot source
+is served from the database already in `data/<source>/`, and its load script only
+records what a rebuild would load.
 
 | Source | Name | API | Family base | Annotations |
 | --- | --- | --- | --- | --- |

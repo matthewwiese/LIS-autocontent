@@ -2,7 +2,8 @@
 
 Reads a checkout of `legumeinfo/datastore-metadata` and writes what downstream LIS services
 deploy from: Jekyll YAML, JBrowse2 and BLAST commands, DSCensor nodes, a whole-store
-catalog, and a Divbrowse compose file.
+catalog, a Divbrowse compose file, and the federated GCV's source inventory and load
+scripts.
 
 ## Artifacts are contracts
 
@@ -21,6 +22,9 @@ diff -r ./before ./after
 ```
 
 Every difference must be intended and named in the commit message.
+
+`populate-gcv`'s tree includes a copy of `gcv_inputs.py`, which runs when a source is
+loaded, so a change to that module is a change to the artifact.
 
 ## Architecture
 
@@ -42,8 +46,8 @@ datastore-metadata mirrors the Data Store's tree, holding only metadata:
 
 | | `DatastoreIndex` (`datastore_files.py`) | `ProcessCollections` (`process_collections.py`) |
 | --- | --- | --- |
-| Serves | `populate-catalog`, `-divbrowse`, `-jbrowse2` | `populate-jekyll`, `-blast`, `-dscensor` |
-| Reads | the checkout only; offline | the checkout plus HEAD probes of the live store; the store alone without a checkout |
+| Serves | `populate-catalog`, `-divbrowse`, `-gcv`, `-jbrowse2` | `populate-jekyll`, `-blast`, `-dscensor` |
+| Reads | the checkout only; offline | the checkout plus the live store (each genome's `.fai`, HEAD checks for protein files); without a checkout, the store's directory listings, which it finds no collections in |
 | Model | typed dataclasses | nested dicts keyed by collection type |
 | Role | the base for new work | legacy; outputs already deployed, change conservatively |
 
@@ -102,7 +106,21 @@ callers depend on the difference.
   `jbrowse` commands. Its naming is the deployed config's, so change it only with a
   full-store comparison of the commands. Given all-genera's deployed config, it also
   maps its assemblies and tracks onto collections by data URL, for the catalog's
-  `jbrowse` placements.
+  `jbrowse` placements. `all-genera.json` is a committed copy of that config, since
+  all-genera's `robots.txt` forbids fetching it.
+- `gcv.py` plans the federated GCV's sources, defined in package data `gcv.yml`, as
+  gcv-docker-compose's `gcvctl` runs them. Each member loads three CHECKSUM-listed files:
+  the annotation's `gene_models_main` GFF3, its one family file of the source's family,
+  and its genome's `genome_main` `.fai`. Anything else, missing or ambiguous, is a
+  problem (`GcvError`). It renders `instances.yaml`, a README, and per source
+  `data/<id>/docker-entrypoint-initdb.d/` with `10-load.sh` and a copy of
+  `gcv_inputs.py`. Its `catalog_section` gives the catalog's `gcv_sources` and `gcv`
+  placements.
+- `gcv_inputs.py` is not imported by the package. It runs inside redis_loader's
+  container when a source loads, streams each file from the Data Store, and writes what
+  redis_loader needs but the Data Store doesn't publish: a chromosome GFF3 from the
+  `.fai`, the GFF3's `gene` rows, and a family file keyed by gene, with mRNA IDs mapped
+  to their genes.
 
 New metadata belongs on `DatastoreIndex` (a field or a pass) and reaches consumers through
 the catalog. Don't re-walk the checkout elsewhere. Change `ProcessCollections` only to keep
@@ -120,11 +138,13 @@ basics. Beyond those:
   you capture.
 - **Offline and deterministic.** Sort collections and files. Apart from the catalog's
   `built_at` stamp, an artifact depends only on the checkout: no set iteration order, and
-  no network access except behind an explicit flag (`--verify`).
+  no network access except behind an explicit flag (`--verify`). `ProcessCollections`
+  predates this rule, and `gcv_inputs.py` reads the Data Store when a source loads, not
+  when the tree is built.
 - **Degrade loudly.** Missing or unreadable input yields an empty value and a
   `logger.warning`: never a crash, never a silent default.
 - **Validate completely.** Collect every problem, then fail once listing them all
-  (`DivbrowseError`). Validators return `(value, problems)`.
+  (`DivbrowseError`, `GcvError`). Validators return `(value, problems)`.
 - **Lazy logging:** `logger.info("wrote %s", path)`, not f-strings.
 - **Narrow pylint disables,** inline on the line that needs one, never file-wide.
 - **`lis_cli.py` is wiring:** click options and calls, no logic.
@@ -182,18 +202,25 @@ Good:
 
 - **Unit tests** run over fixture trees from `tests/conftest.py`, each pinning one
   metadata edge case. Fixing an edge case means adding the fixture that reproduces it.
-- **Golden tests** compare artifacts with reviewed copies in `tests/data/`.
+- **Golden tests** compare artifacts with reviewed copies in `tests/data/`: the catalog,
+  the CLI's outputs (`cli/`) and the GCV tree (`gcv/`). `divbrowse/` is different: it is
+  legumeinfo/divbrowse's own hand-edited compose file, which the output must reproduce,
+  and nothing regenerates it.
 
 A failing golden test is the point. Read its diff and decide whether the change is
 intended; only then run `LIS_UPDATE_EXPECTED=1 pytest` and commit the reviewed
 `tests/data/` diff. Never regenerate to turn a test green. Don't write tests for coverage.
+
+`tests/test_cli.py` stubs the legacy commands' requests and fails on any it doesn't
+expect. `tests/test_filetypes.py` compares `filetypes.yml` with datastore-specifications
+on GitHub, and skips that check when GitHub is unreachable.
 
 ## Setup and commands
 
 ```
 pip install -e '.[dev]'     # Python >=3.10,<4
 pre-commit install
-pytest                      # 79 tests, ~1s, no network
+pytest                      # 120 tests, ~2s; offline but for the filetypes check
 black src tests
 pylint src/lis_autocontent
 ```
@@ -209,13 +236,27 @@ CI runs pylint and pytest on Python 3.10 and 3.13. `populate-jbrowse2` and
 - `CHECKSUM` is the only enumeration listing `.fai`/`.tbi` siblings, so random-access flags
   come from nowhere else.
 - Compose service names are lowercase, or Docker rejects the image tag.
+- `gcv_inputs.py` uses the standard library alone: it runs with redis_loader's Python.
+- A GCV source ID follows `gcvctl`'s rule (lowercase words joined by `-`, not a reserved
+  name): it is the inventory key, the API path segment and the data directory.
 
 ## Related repositories
 
 - `legumeinfo/datastore-metadata` is the input (`--from_github`, default
-  `./datastore-metadata`).
-- The catalog release workflow lives in datastore-metadata: it checks this repo out, runs
-  `populate-catalog`, and publishes `catalog.json` as a release asset there.
+  `./datastore-metadata`). Its workflows check this repo out and publish the builds as
+  release assets there. Until they are merged, they run in a fork of datastore-metadata
+  with the matching fork of this repository's `main`:
+  - `populate-catalog.yml`, on every push to `main`: `catalog.json`, in a dated release
+    and the fixed `catalog` release.
+  - `build-gcv.yml`, by hand: runs `populate-gcv`, builds each source's Redis database
+    with `gcvctl` at `gcv.yml`'s `template`, and publishes a dated release with the
+    databases and inventory, plus a fixed `gcv-<source>` release per database.
+- `legumeinfo/gcv-docker-compose` (branch `federated-portal`) runs the GCV sources;
+  `gcv.yml`'s `template` pins the commit whose `gcvctl` they are built for.
+- `legumeinfo/datastore-specifications` documents the file conventions `filetypes.yml`
+  vendors.
+- `legumeinfo/divbrowse` is where `populate-divbrowse`'s compose file is written.
+- DSCensor and Legumista read the catalog.
 
 ## Commits
 
