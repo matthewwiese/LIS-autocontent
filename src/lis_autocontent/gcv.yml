@@ -78,19 +78,48 @@ sources:
     name: LIS fam3
     family: legume.fam3
     family_base: Legume.fam3
-    # Served from the old lis_fam3 instance's database (checked 2026-12-08: it holds 41
-    # Data Store annotations, these 9 among them), not a build of these members.
-    snapshot: true
     members:
+      - Aeschynomene/evenia/annotations/CIAT22838.gnm1.ann1.ZM3R
+      - Arachis/duranensis/annotations/V14167.gnm1.ann1.cxSM
+      - Arachis/hypogaea/annotations/Tifrunner.gnm1.ann1.CCJH
+      - Arachis/ipaensis/annotations/K30076.gnm1.ann1.J37m
       - Arachis/stenosperma/annotations/V10309.gnm1.ann1.CZRZ
+      - Cajanus/cajan/annotations/ICPL87119.gnm1.ann1.Y27M
+      - Cajanus/cajan/annotations/ICPL87119.gnm2.ann1.L3ZH
       - Cercis/canadensis/annotations/ISC453364.gnm3.ann1.3N1M
       - Cercis/chinensis/annotations/GXIB.gnm1.ann1.L8L4
       - Chamaecrista/fasciculata/annotations/ISC494698.gnm1.ann1.G7XW
+      - Cicer/arietinum/annotations/CDCFrontier.gnm1.ann1.nRhs
+      - Glycine/D3-tomentella/annotations/G1403.gnm1.ann1.XNZQ
+      - Glycine/cyrtoloba/annotations/G1267.gnm1.ann1.HRFD
+      - Glycine/dolichocarpa/annotations/G1134.gnm1.ann1.4BJM
+      - Glycine/falcata/annotations/G1718.gnm1.ann1.2KSV
+      - Glycine/max/annotations/Wm82.gnm2.ann1.RVB6
+      - Glycine/max/annotations/Wm82.gnm4.ann1.T8TQ
+      - Glycine/soja/annotations/PI483463.gnm1.ann1.3Q3Q
+      - Glycine/stenophita/annotations/G1974.gnm1.ann1.F257
+      - Glycine/syndetika/annotations/G1300.gnm1.ann1.RRK6
       - Lablab/purpureus/annotations/Highworth.gnm1.ann1.HJ3B
+      - Lotus/japonicus/annotations/MG20.gnm3.ann1.WF9B
+      - Lupinus/albus/annotations/Amiga.gnm1.ann1.3GKS
+      - Lupinus/angustifolius/annotations/Tanjil.gnm1.ann1.nnV9
+      - Medicago/sativa/annotations/XinJiangDaYe.gnm1.ann1.RKB9
+      - Medicago/truncatula/annotations/A17.gnm5.ann1_6.L2RX
+      - Medicago/truncatula/annotations/A17_HM341.gnm4.ann2.G3ZY
+      - Phaseolus/acutifolius/annotations/Frijol_Bayo.gnm1.ann1.ML22
+      - Phaseolus/lunatus/annotations/G27455.gnm1.ann1.JD7C
+      - Phaseolus/vulgaris/annotations/G19833.gnm1.ann1.pScz
+      - Phaseolus/vulgaris/annotations/G19833.gnm2.ann1.PB8d
+      - Pisum/sativum/annotations/Cameor.gnm1.ann1.7SZR
       - Trifolium/pratense/annotations/HEN17-A07.gnm1.ann1.LHG2
+      - Trifolium/pratense/annotations/MilvusB.gnm2.ann1.DFgp
+      - Trifolium/subterraneum/annotations/Daliak.gnm2.ann1.MFKF
       - Vicia/faba/annotations/Hedin2.gnm1.ann1.PTNK
       - Vicia/faba/annotations/Tiffany.gnm1.ann1.Y54X
       - Vicia/villosa/annotations/HV-30.gnm1.ann1.6WFF
+      - Vigna/angularis/annotations/Gyeongwon.gnm3.ann1.3Nz5
+      - Vigna/radiata/annotations/VC1973A.gnm7.ann1.RWBG
+      - Vigna/unguiculata/annotations/IT97K-499-35.gnm1.ann2.FD7K
   glycine:
     name: Glycine
     family: legfed_v1_0

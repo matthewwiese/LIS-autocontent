@@ -385,30 +385,25 @@ def inventory(sources):
 def load_command(load):
     """Shell lines that load one annotation."""
     rename = f" \\\n  --rename {' '.join(load.rename)}" if load.rename else ""
+    # redis_loader reads one gene GFF3 per call and matches family files by gene ID, so
+    # gene files are merged, and family files that list mRNAs are rekeyed by gene.
+    sources = "".join(
+        f"  {url} \\\n" for url in (load.gene_gff_url, *load.extra_gene_gff_urls)
+    )
     lines = [
         f"echo {load.path}",
         f'python -u "$inputs" chromosomes \\\n  {load.fai_url} \\\n'
         f'  "$work/chromosomes.gff3"{rename}',
-    ]
-    gene_gff = load.gene_gff_url
-    # redis_loader takes one gene GFF3 per call, so extra gene files are merged into it.
-    if load.rename or load.extra_gene_gff_urls:
-        sources = "".join(
-            f"  {url} \\\n" for url in (load.gene_gff_url, *load.extra_gene_gff_urls)
-        )
-        lines.append(
-            f'python -u "$inputs" genes \\\n{sources}  "$work/genes.gff3"{rename}'
-        )
-        gene_gff = '"$work/genes.gff3"'
-    lines.append(
+        f'python -u "$inputs" genes \\\n{sources}  "$work/genes.gff3" \\\n'
+        f'  --families {load.gfa_url} "$work/families.tsv"{rename}',
         "python -u -m redis_loader --load-type append gff \\\n"
         f"  --genus {load.genus} \\\n"
         f"  --species {load.species} \\\n"
         f"  --strain {load.strain} \\\n"
         '  --chromosome-gff "$work/chromosomes.gff3" \\\n'
-        f"  --gene-gff {gene_gff} \\\n"
-        f"  --gfa {load.gfa_url}"
-    )
+        '  --gene-gff "$work/genes.gff3" \\\n'
+        '  --gfa "$work/families.tsv"',
+    ]
     return "\n".join(lines) + "\n"
 
 

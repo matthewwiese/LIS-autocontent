@@ -464,3 +464,32 @@ def test_merged_genes_keep_the_first_gene_of_each_id(tmp_path):
         f"{renamed}\tsrc\tgene\t20\t29\t.\t+\t.\tID=g2;Name=main",
         f"{renamed}\tsrc\tgene\t40\t49\t.\t-\t.\tID=g3",
     ]
+
+
+def test_a_family_file_listing_mrnas_is_keyed_by_their_genes(tmp_path):
+    seqid = "lupal.Amiga.gnm1.Chr01"
+    gff = tmp_path / "genes.gff3"
+    gff.write_text(
+        f"{seqid}\tsrc\tgene\t1\t90\t.\t+\t.\tID=gene%3AL1\n"
+        f"{seqid}\tsrc\tmRNA\t1\t90\t.\t+\t.\tID=mRNA%3AL1.1;Parent=gene%3AL1\n"
+        f"{seqid}\tsrc\tgene\t100\t190\t.\t+\t.\tID=g2\n"
+    )
+    families = tmp_path / "families.gfa.tsv.gz"
+    with gzip.open(families, "wt") as handle:
+        handle.write(
+            "#gene\tfamily\tprotein\n"
+            "mRNA:L1.1\tLegume.fam3.00001\tmRNA:L1\n"
+            "g2\tLegume.fam3.00002\tg2.1\n"
+            "elsewhere.1\tLegume.fam3.00003\telsewhere\n"
+        )
+    out = tmp_path / "families.tsv"
+    gcv_inputs.main(
+        ["genes", str(gff), str(tmp_path / "genes.out.gff3")]
+        + ["--families", str(families), str(out)]
+    )
+    assert out.read_text().splitlines() == [
+        "#gene\tfamily\tprotein",
+        "gene:L1\tLegume.fam3.00001\tmRNA:L1",
+        "g2\tLegume.fam3.00002\tg2.1",
+        "elsewhere.1\tLegume.fam3.00003\telsewhere",
+    ]

@@ -17,6 +17,7 @@ python -u "$inputs" chromosomes \
 python -u "$inputs" genes \
   https://data.legumeinfo.org/Vigna/unguiculata/annotations/IT97K-499-35.gnm1.ann1.zb5D/vigun.IT97K-499-35.gnm1.ann1.zb5D.gene_models_main.gff3.gz \
   "$work/genes.gff3" \
+  --families https://data.legumeinfo.org/Vigna/unguiculata/annotations/IT97K-499-35.gnm1.ann1.zb5D/vigun.IT97K-499-35.gnm1.ann1.zb5D.legfed_v1_0.M65K.gfa.tsv.gz "$work/families.tsv" \
   --rename gnm1 gnm1.ann1
 python -u -m redis_loader --load-type append gff \
   --genus Vigna \
@@ -24,16 +25,20 @@ python -u -m redis_loader --load-type append gff \
   --strain IT97K-499-35 \
   --chromosome-gff "$work/chromosomes.gff3" \
   --gene-gff "$work/genes.gff3" \
-  --gfa https://data.legumeinfo.org/Vigna/unguiculata/annotations/IT97K-499-35.gnm1.ann1.zb5D/vigun.IT97K-499-35.gnm1.ann1.zb5D.legfed_v1_0.M65K.gfa.tsv.gz
+  --gfa "$work/families.tsv"
 
 echo Vigna/unguiculata/annotations/IT97K-499-35.gnm1.ann2.FD7K
 python -u "$inputs" chromosomes \
   https://data.legumeinfo.org/Vigna/unguiculata/genomes/IT97K-499-35.gnm1.QnBW/vigun.IT97K-499-35.gnm1.QnBW.genome_main.fna.gz.fai \
   "$work/chromosomes.gff3"
+python -u "$inputs" genes \
+  https://data.legumeinfo.org/Vigna/unguiculata/annotations/IT97K-499-35.gnm1.ann2.FD7K/vigun.IT97K-499-35.gnm1.ann2.FD7K.gene_models_main.gff3.gz \
+  "$work/genes.gff3" \
+  --families https://data.legumeinfo.org/Vigna/unguiculata/annotations/IT97K-499-35.gnm1.ann2.FD7K/vigun.IT97K-499-35.gnm1.ann2.FD7K.legfed_v1_0.M65K.gfa.tsv.gz "$work/families.tsv"
 python -u -m redis_loader --load-type append gff \
   --genus Vigna \
   --species unguiculata \
   --strain IT97K-499-35 \
   --chromosome-gff "$work/chromosomes.gff3" \
-  --gene-gff https://data.legumeinfo.org/Vigna/unguiculata/annotations/IT97K-499-35.gnm1.ann2.FD7K/vigun.IT97K-499-35.gnm1.ann2.FD7K.gene_models_main.gff3.gz \
-  --gfa https://data.legumeinfo.org/Vigna/unguiculata/annotations/IT97K-499-35.gnm1.ann2.FD7K/vigun.IT97K-499-35.gnm1.ann2.FD7K.legfed_v1_0.M65K.gfa.tsv.gz
+  --gene-gff "$work/genes.gff3" \
+  --gfa "$work/families.tsv"
