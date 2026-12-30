@@ -9,9 +9,11 @@
 #   by default, family.
 # snapshot: true when the deployment serves an existing database instead of one built
 #   from these members, so the catalog places nothing in it.
-# members: annotation collections, loaded in the order given. An entry
-#   {path, rename_chromosomes: true} loads onto chromosomes named gnmN.annM instead of
-#   gnmN, so that a second annotation of one assembly gets distinct chromosomes.
+# members: annotation collections, loaded in the order given, each with its
+#   gene_models_main genes plus those of its noncoding and low_quality_genes GFF3s
+#   where published. An entry {path, rename_chromosomes: true} loads onto chromosomes
+#   named gnmN.annM instead of gnmN, so that a second annotation of one assembly gets
+#   distinct chromosomes.
 
 # The gcv-docker-compose commit whose gcvctl runs the federated viewer and its sources.
 template: 5658d6ab6ec6b5945e0aedb433648df5775ef859

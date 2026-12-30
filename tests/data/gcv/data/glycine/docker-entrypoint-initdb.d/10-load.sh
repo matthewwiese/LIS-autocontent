@@ -13,10 +13,15 @@ echo Glycine/max/annotations/Wm82.gnm4.ann1.T8TQ
 python -u "$inputs" chromosomes \
   https://data.legumeinfo.org/Glycine/max/genomes/Wm82.gnm4.4PTR/glyma.Wm82.gnm4.4PTR.genome_main.fna.gz.fai \
   "$work/chromosomes.gff3"
+python -u "$inputs" genes \
+  https://data.legumeinfo.org/Glycine/max/annotations/Wm82.gnm4.ann1.T8TQ/glyma.Wm82.gnm4.ann1.T8TQ.gene_models_main.gff3.gz \
+  https://data.legumeinfo.org/Glycine/max/annotations/Wm82.gnm4.ann1.T8TQ/glyma.Wm82.gnm4.ann1.T8TQ.noncoding.gff3.gz \
+  https://data.legumeinfo.org/Glycine/max/annotations/Wm82.gnm4.ann1.T8TQ/glyma.Wm82.gnm4.ann1.T8TQ.low_quality_genes.gff3.gz \
+  "$work/genes.gff3"
 python -u -m redis_loader --load-type append gff \
   --genus Glycine \
   --species max \
   --strain Wm82 \
   --chromosome-gff "$work/chromosomes.gff3" \
-  --gene-gff https://data.legumeinfo.org/Glycine/max/annotations/Wm82.gnm4.ann1.T8TQ/glyma.Wm82.gnm4.ann1.T8TQ.gene_models_main.gff3.gz \
+  --gene-gff "$work/genes.gff3" \
   --gfa https://data.legumeinfo.org/Glycine/max/annotations/Wm82.gnm4.ann1.T8TQ/glyma.Wm82.gnm4.ann1.T8TQ.legfed_v1_0.M65K.gfa.tsv.gz
