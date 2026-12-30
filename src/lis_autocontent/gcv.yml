@@ -290,3 +290,18 @@ sources:
       - Phaseolus/vulgaris/annotations/G19833.gnm2.ann1.PB8d
       - Phaseolus/vulgaris/annotations/LaborOvalle.gnm1.ann1.L1DY
       - Phaseolus/vulgaris/annotations/UI111.gnm1.ann1.8L4N
+  vigna:
+    name: Vigna
+    family: legfed_v1_0
+    members:
+      - Vigna/angularis/annotations/Shumari.gnm1.ann1.8BRS
+      - Vigna/radiata/annotations/VC1973A.gnm6.ann1.M1Qs
+      - Vigna/radiata/annotations/VC1973A.gnm7.ann1.RWBG
+      - Vigna/radiata/annotations/Weilv-9.gnm1.ann1.FPGC
+      - Vigna/unguiculata/annotations/CB5-2.gnm1.ann1.0GKC
+      - Vigna/unguiculata/annotations/IT97K-499-35.gnm1.ann2.FD7K
+      - Vigna/unguiculata/annotations/Sanzi.gnm1.ann1.HFH8
+      - Vigna/unguiculata/annotations/Suvita2.gnm1.ann1.1PF6
+      - Vigna/unguiculata/annotations/TZ30.gnm1.ann2.59NL
+      - Vigna/unguiculata/annotations/UCR779.gnm1.ann1.VF6G
+      - Vigna/unguiculata/annotations/ZN016.gnm1.ann2.C7YV
