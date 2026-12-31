@@ -24,7 +24,9 @@ diff -r ./before ./after
 Every difference must be intended and named in the commit message.
 
 `populate-gcv`'s tree includes a copy of `gcv_inputs.py`, which runs when a source is
-loaded, so a change to that module is a change to the artifact.
+loaded, so a change to that module is a change to the artifact. Its digest is in every
+`inputs.expected`, so the golden GCV tree changes with it, and every published source is
+built again on the next push.
 
 ## Architecture
 
@@ -113,14 +115,15 @@ callers depend on the difference.
   the annotation's `gene_models_main` GFF3, its one family file of the source's family,
   and its genome's `genome_main` `.fai`. Anything else, missing or ambiguous, is a
   problem (`GcvError`). It renders `instances.yaml`, a README, and per source
-  `data/<id>/docker-entrypoint-initdb.d/` with `10-load.sh` and a copy of
-  `gcv_inputs.py`. Its `catalog_section` gives the catalog's `gcv_sources` and `gcv`
-  placements.
-- `gcv_inputs.py` is not imported by the package. It runs inside redis_loader's
-  container when a source loads, streams each file from the Data Store, and writes what
-  redis_loader needs but the Data Store doesn't publish: a chromosome GFF3 from the
-  `.fai`, the GFF3's `gene` rows, and a family file keyed by gene, with mRNA IDs mapped
-  to their genes.
+  `data/<id>/docker-entrypoint-initdb.d/` with `10-load.sh`, a copy of `gcv_inputs.py`,
+  and `inputs.expected`: each file the load reads, with its CHECKSUM's md5. Its
+  `catalog_section` gives the catalog's `gcv_sources` and `gcv` placements.
+- `gcv_inputs.py` runs inside redis_loader's container when a source loads, streams
+  each file from the Data Store, and writes what redis_loader needs but the Data Store
+  doesn't publish: a chromosome GFF3 from the `.fai`, the GFF3's `gene` rows, and a
+  family file keyed by gene, with mRNA IDs mapped to their genes. It also writes
+  `inputs.loaded`, the md5 of each file as served. `gcv.py` imports only its record
+  format (`record_text`), so the two records can't disagree in form.
 
 New metadata belongs on `DatastoreIndex` (a field or a pass) and reaches consumers through
 the catalog. Don't re-walk the checkout elsewhere. Change `ProcessCollections` only to keep
@@ -220,7 +223,7 @@ on GitHub, and skips that check when GitHub is unreachable.
 ```
 pip install -e '.[dev]'     # Python >=3.10,<4
 pre-commit install
-pytest                      # 120 tests, ~2s; offline but for the filetypes check
+pytest                      # 126 tests, ~3s; offline but for the filetypes check
 black src tests
 pylint src/lis_autocontent
 ```
@@ -237,6 +240,10 @@ CI runs pylint and pytest on Python 3.10 and 3.13. `populate-jbrowse2` and
   come from nowhere else.
 - Compose service names are lowercase, or Docker rejects the image tag.
 - `gcv_inputs.py` uses the standard library alone: it runs with redis_loader's Python.
+- `inputs.expected` and `inputs.loaded` are equal byte for byte when the Data Store
+  serves what the CHECKSUMs describe: build-gcv compares only their sha256s. Anything
+  that changes how a source is built belongs in `inputs.expected`'s header, and a record
+  never fails a load.
 - A GCV source ID follows `gcvctl`'s rule (lowercase words joined by `-`, not a reserved
   name): it is the inventory key, the API path segment and the data directory.
 
@@ -248,9 +255,11 @@ CI runs pylint and pytest on Python 3.10 and 3.13. `populate-jbrowse2` and
   with the matching fork of this repository's `main`:
   - `populate-catalog.yml`, on every push to `main`: `catalog.json`, in a dated release
     and the fixed `catalog` release.
-  - `build-gcv.yml`, by hand: runs `populate-gcv`, builds each source's Redis database
-    with `gcvctl` at `gcv.yml`'s `template`, and publishes a dated release with the
-    databases and inventory, plus a fixed `gcv-<source>` release per database.
+  - `build-gcv.yml`, by hand and on pushes that change a CHECKSUM: runs `populate-gcv`,
+    builds each source's Redis database with `gcvctl` at `gcv.yml`'s `template`, and
+    publishes a dated release with the databases and inventory, plus a fixed
+    `gcv-<source>` release per database that records the sha256 of its
+    `inputs.loaded`. A push builds the sources whose `inputs.expected` digest differs.
 - `legumeinfo/gcv-docker-compose` (branch `federated-portal`) runs the GCV sources;
   `gcv.yml`'s `template` pins the commit whose `gcvctl` they are built for.
 - `legumeinfo/datastore-specifications` documents the file conventions `filetypes.yml`

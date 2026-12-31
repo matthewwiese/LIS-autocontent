@@ -36,6 +36,7 @@ $ lis-autocontent populate-gcv --from_github ./datastore-metadata --source cicer
 $ find test_gcv -type f | sort
 test_gcv/data/cicer/docker-entrypoint-initdb.d/10-load.sh
 test_gcv/data/cicer/docker-entrypoint-initdb.d/gcv_inputs.py
+test_gcv/data/cicer/docker-entrypoint-initdb.d/inputs.expected
 test_gcv/instances.yaml
 test_gcv/README.md
 ```

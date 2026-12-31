@@ -1,0 +1,6 @@
+template v2.7.0-c0
+load-script 201017afb1c4d2ecf244ebe49442b611a6ead38cdfa82aa8438afa01755711bb
+gcv-inputs f277c70c02c3ac5c03855abee42d4a295da4d0c3ced27501ac78740893ea7690
+d41d8cd98f00b204e9800998ecf8427e https://data.legumeinfo.org/Glycine/max/annotations/Wm82.gnm4.ann1.T8TQ/glyma.Wm82.gnm4.ann1.T8TQ.gene_models_main.gff3.gz
+d41d8cd98f00b204e9800998ecf8427e https://data.legumeinfo.org/Glycine/max/annotations/Wm82.gnm4.ann1.T8TQ/glyma.Wm82.gnm4.ann1.T8TQ.legfed_v1_0.M65K.gfa.tsv.gz
+d41d8cd98f00b204e9800998ecf8427e https://data.legumeinfo.org/Glycine/max/genomes/Wm82.gnm4.4PTR/glyma.Wm82.gnm4.4PTR.genome_main.fna.gz.fai

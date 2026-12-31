@@ -206,7 +206,8 @@ sources. Each source has a `name`, the `family` file its members load (and a
 `family_base` when the database names the families otherwise), and its `members`:
 annotation collections, loaded in order. A member given as `{path, rename_chromosomes:
 true}` loads onto chromosomes named `gnmN.annM`, so that a second annotation of one
-assembly gets distinct chromosomes. `--source` builds only the sources named.
+assembly gets distinct chromosomes. `--source` builds only the sources named, and
+`--template` builds for another gcv-docker-compose tag or commit.
 
 Each member loads three files its collections' CHECKSUMs list: the annotation's
 `gene_models_main` GFF3, its one top-level family file of the source's family, and its
@@ -221,6 +222,7 @@ gcv/
   data/<source>/docker-entrypoint-initdb.d/
     10-load.sh                                 one redis_loader call per member, in order
     gcv_inputs.py                              the inputs redis_loader needs, made at load time
+    inputs.expected                            the Data Store files the load reads, with md5s
 ```
 
 `gcv_inputs.py` runs inside redis_loader's container, on the standard library alone. It
@@ -229,6 +231,31 @@ chromosome GFF3 from the genome's `.fai`, the GFF3's `gene` rows, and a family f
 by gene. Family files that list mRNAs, as the `legume.fam3` ones do, are rekeyed to each
 mRNA's gene, since redis_loader matches families to gene IDs.
 
+### What a database was built from
+
+`inputs.expected` and the `inputs.loaded` a load writes beside it record what a source's
+database is built from, in one form:
+
+```
+template 5658d6ab6ec6b5945e0aedb433648df5775ef859
+load-script <sha256 of 10-load.sh>
+gcv-inputs <sha256 of gcv_inputs.py>
+<md5> <URL>                                    one line per Data Store file, by URL
+```
+
+In `inputs.expected`, each md5 is the one the file's CHECKSUM lists. As the load streams
+each file, `gcv_inputs.py` takes the md5 of its bytes as served and adds it to
+`inputs.loaded`. A load never fails for its record. When the Data Store serves the files
+the CHECKSUMs describe, the two records are byte for byte the same. A file served before
+the Data Store updates it, as happens when metadata lands first, shows in `inputs.loaded`
+with its own md5.
+
+So the sha256 of `inputs.loaded` identifies a database's inputs, and a source needs
+building again when the sha256 of a new `inputs.expected` differs from it: a member, a
+CHECKSUM, the load script, `gcv_inputs.py` or the template changed, or the last load
+read a file the Data Store hadn't yet replaced. The record's form is a contract with
+datastore-metadata's `build-gcv` workflow, which compares those digests and nothing else.
+
 To deploy, merge `instances.yaml` into a gcv-docker-compose checkout's inventory, copy
 `data/` into it, set `DOMAIN` in its `.env` to `gcv.yml`'s `domain`, and run
 `./gcvctl load <source>` then `./gcvctl up`. The rendered `README.md` says the same and
@@ -236,15 +263,20 @@ lists each source.
 
 ### Published builds
 
-datastore-metadata's `build-gcv` workflow, run by hand, plans the sources with
-`populate-gcv`, builds each source's database with `gcvctl` in a job of its own, and
-publishes a release tagged with the build time and commit (for example
+datastore-metadata's `build-gcv` workflow plans the sources with `populate-gcv`, builds
+each source's database with `gcvctl` in a job of its own, and publishes a release tagged
+with the build time and commit (for example
 `gcv-20261016-171712-9dbfcd7`). It holds the databases, `SHA256SUMS`, the load scripts
 (`gcv-sources.tar.gz`) and `gcv-sources.yaml`, the sources' inventory entries. Each built
 source's database is also the only asset of a release with the fixed tag `gcv-<source>`,
 replaced whenever that source is built. `gcv-sources.yaml` points each built source at its
 fixed release without a digest, and `gcvctl` (on gcv-docker-compose's `federated-portal`
 branch) fetches the database again whenever the digest GitHub records for it changes.
+
+Run by hand, the workflow builds the sources asked for, or all of them. On a push to
+datastore-metadata's `main` that changes a CHECKSUM, it builds the sources whose
+`inputs.expected` digest differs from the `inputs.loaded` digest their `gcv-<source>`
+release records.
 
 ## JBrowse 2
 

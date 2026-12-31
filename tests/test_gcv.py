@@ -5,8 +5,12 @@ The rendered tree is compared with tests/data/gcv/. After an intended change, ru
 """
 
 import gzip
+import hashlib
 import logging
 import os
+import random
+import subprocess
+import sys
 
 import pytest
 import yaml
@@ -302,6 +306,104 @@ def test_the_rendered_tree_matches_the_reference(checkout, tmp_path):
     assert not any(path.endswith((".env", "config.json")) for path in written)
 
 
+def _local_store(checkout, tmp_path, config):
+    """Sources planned against Data Store files on disk, empty as their CHECKSUMs say."""
+    index = DatastoreIndex(checkout, datastore_url=str(tmp_path / "store")).build()
+    sources = gcv.plan(index, config)
+    for url in (url for s in sources for load in s.loads for url in load.md5s):
+        os.makedirs(os.path.dirname(url), exist_ok=True)
+        with open(url, "wb"):
+            pass
+    return sources
+
+
+def _run_load(tmp_path, sources, config):
+    """Render the sources and run the first one's load script, as redis_loader does,
+    with a redis_loader that loads nothing. Returns the run and the scripts' directory.
+    """
+    gcv.render(sources, config, str(tmp_path / "gcv"))
+    initdb = tmp_path / "gcv" / gcv.INITDB.format(source=sources[0].id)
+    stub = tmp_path / "stub"
+    (stub / "redis_loader").mkdir(parents=True)
+    (stub / "redis_loader" / "__init__.py").write_text("")
+    (stub / "redis_loader" / "__main__.py").write_text("")
+    (stub / "python").write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
+    (stub / "python").chmod(0o755)
+    env = {
+        **os.environ,
+        "PATH": f"{stub}{os.pathsep}{os.environ['PATH']}",
+        "PYTHONPATH": str(stub),
+    }
+    run = subprocess.run(
+        ["sh", gcv.LOAD_SCRIPT],
+        cwd=initdb,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return run, initdb
+
+
+def test_a_load_of_the_files_the_checksums_describe_records_the_expected_inputs(
+    checkout, tmp_path
+):
+    members = [{"path": COWPEA_ANN1, "rename_chromosomes": True}, COWPEA_ANN2]
+    config = _config(tmp_path, {"lis": _source(members)})
+    sources = _local_store(checkout, tmp_path, config)
+    initdb = tmp_path / "gcv" / gcv.INITDB.format(source="lis")
+    # A record left by an earlier load is started anew.
+    initdb.mkdir(parents=True)
+    (initdb / gcv.LOADED_INPUTS).write_text(f"{MD5} elsewhere\n")
+    run, initdb = _run_load(tmp_path, sources, config)
+    assert run.returncode == 0, run.stderr
+    loaded = (initdb / gcv.LOADED_INPUTS).read_text()
+    assert loaded == (initdb / gcv.EXPECTED_INPUTS).read_text()
+    assert len(loaded.splitlines()) == 3 + 5  # the shared .fai once
+
+
+def test_a_file_unlike_its_checksum_is_recorded_as_served_and_loads(checkout, tmp_path):
+    config = _config(tmp_path, {"glycine": _source([SOY])})
+    sources = _local_store(checkout, tmp_path, config)
+    gff = sources[0].loads[0].gene_gff_url
+    served = gzip.compress(b"##gff-version 3\n")
+    with open(gff, "wb") as handle:
+        handle.write(served)
+    run, initdb = _run_load(tmp_path, sources, config)
+    assert run.returncode == 0, run.stderr
+    expected = set((initdb / gcv.EXPECTED_INPUTS).read_text().splitlines())
+    loaded = set((initdb / gcv.LOADED_INPUTS).read_text().splitlines())
+    assert expected ^ loaded == {
+        f"{MD5} {gff}",
+        f"{hashlib.md5(served).hexdigest()} {gff}",
+    }
+
+
+def test_another_template_is_named_in_the_readme_and_the_expected_inputs(
+    checkout, tmp_path
+):
+    config = gcv.with_template(_config(tmp_path, {"glycine": _source([SOY])}), "v9.9.9")
+    gcv.render(_plan(checkout, config), config, str(tmp_path / "gcv"))
+    initdb = tmp_path / "gcv" / gcv.INITDB.format(source="glycine")
+    expected = (initdb / gcv.EXPECTED_INPUTS).read_text()
+    assert expected.splitlines()[0] == "template v9.9.9"
+    assert "/tree/v9.9.9)" in (tmp_path / "gcv" / "README.md").read_text()
+    with pytest.raises(gcv.GcvError, match="must name"):
+        gcv.with_template(config, "v1; rm -rf /")
+
+
+def test_a_checksum_md5_that_is_not_one_is_refused(checkout, tmp_path, write):
+    name = "glyma.Wm82.gnm4.ann1.T8TQ.gene_models_main.gff3.gz"
+    write(
+        os.path.join(checkout, SOY, "CHECKSUM.Wm82.gnm4.ann1.T8TQ.md5"),
+        f"md5sum  ./{name}\n"
+        + _checksum("glyma.Wm82.gnm4.ann1.T8TQ.legfed_v1_0.M65K.gfa.tsv.gz"),
+    )
+    config = _config(tmp_path, {"glycine": _source([SOY])})
+    problems = _problems(checkout, config)
+    assert f"its CHECKSUM lists 'md5sum' for {name}, which is not an md5" in problems
+
+
 def _catalog(checkout, config):
     index = DatastoreIndex(checkout, datastore_url=URL).build()
     return gcv.catalog_section(index, config, logging.getLogger("test"))
@@ -439,3 +541,28 @@ def test_a_family_file_listing_mrnas_is_keyed_by_their_genes(tmp_path):
         "g2\tLegume.fam3.00002\tg2.1",
         "elsewhere.1\tLegume.fam3.00003\telsewhere",
     ]
+
+
+def test_the_record_has_the_md5_of_the_whole_file_as_served(tmp_path):
+    """Reading stops at ##FASTA, but the md5 covers the file, compressed as served."""
+    bases = "".join(random.Random(0).choices("ACGT", k=2_000_000))
+    text = f"##gff-version 3\n##FASTA\n>Gm01\n{bases}\n"
+    gff = tmp_path / "genes.gff3.gz"
+    gff.write_bytes(gzip.compress(text.encode()))
+    record = tmp_path / "inputs.loaded"
+    gcv_inputs.main(["begin", str(tmp_path / "absent"), str(record)])
+    gcv_inputs.main(
+        ["genes", str(gff), str(tmp_path / "out.gff3"), "--record", str(record)]
+    )
+    md5 = hashlib.md5(gff.read_bytes()).hexdigest()
+    assert record.read_text() == f"{md5} {gff}\n"
+
+
+def test_a_record_that_cannot_be_written_never_fails_the_load(tmp_path, capsys):
+    fai = tmp_path / "genome.fna.gz.fai"
+    fai.write_text("Gm01\t10\n")
+    out = tmp_path / "chromosomes.gff3"
+    record = tmp_path / "missing" / "inputs.loaded"
+    gcv_inputs.main(["chromosomes", str(fai), str(out), "--record", str(record)])
+    assert out.read_text().startswith("##gff-version 3")
+    assert "nothing recorded" in capsys.readouterr().err

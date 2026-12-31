@@ -15,6 +15,13 @@ Merge `instances.yaml` into the checkout's inventory and copy `data/` into it, w
 ./gcvctl up                 # serve every source at /api/<source>/, and the viewer
 ```
 
+Beside each load script, `inputs.expected` lists the Data Store files the load reads,
+each with the md5 its CHECKSUM gives, after lines naming the template and digesting the
+scripts. The load writes `inputs.loaded` beside it in the same form, with the md5 of
+each file as served. The two are equal unless the Data Store served a file unlike its
+CHECKSUM, so the sha256 of `inputs.loaded` identifies what the database was built
+from, and a source needs building again when that of `inputs.expected` differs.
+
 A source can be served from a built database instead of loading it here: give its entry
 `redis.url`, and `redis.sha256` to pin that one database. A GitHub release asset given
 without `sha256` is followed: from gcv-docker-compose 7880df7, `./gcvctl up <source>`

@@ -2,19 +2,29 @@
 
 Runs inside the redis_loader container, on the standard library alone:
 
+    gcv_inputs.py begin <inputs.expected> <record>
     gcv_inputs.py chromosomes <genome .fai> <out.gff3> [--rename OLD NEW]
+        [--record FILE]
     gcv_inputs.py genes <gene_models_main.gff3.gz> <out.gff3>
-        [--families <family .gfa.tsv.gz> <out.tsv>] [--rename OLD NEW]
+        [--families <family .gfa.tsv.gz> <out.tsv>] [--rename OLD NEW] [--record FILE]
 
 Sources are local paths or URLs, gunzipped when their names end in .gz. --families also
 copies a family file with each mRNA in its first column replaced by the mRNA's gene:
 redis_loader matches that column to gene IDs, and some family files list mRNAs. --rename
 replaces the first ``.OLD.`` in every sequence name, so that two annotations of one
 assembly load onto distinct chromosomes.
+
+A record lists the files a load reads. populate-gcv writes the one it expects as
+inputs.expected: header lines describing how the source is built, then
+``<md5> <source>`` for each file, ordered by source, the md5 from its CHECKSUM. ``begin``
+starts a load's record with that header, and --record adds the md5 of each source read,
+as served, so a load of the files the CHECKSUMs describe records exactly what was
+expected. A record never fails a load: a file unlike its CHECKSUM is recorded as read.
 """
 
 import argparse
 import gzip
+import hashlib
 import io
 import re
 import sys
@@ -28,19 +38,107 @@ GFF3_HEADER = "##gff-version 3\n"
 ATTRIBUTE_ESCAPES = str.maketrans({c: f"%{ord(c):02X}" for c in "%;=&,\t"})
 ID_ATTRIBUTE = re.compile(r"(?:^|;)ID=(?P<id>[^;]*)")
 PARENT_ATTRIBUTE = re.compile(r"(?:^|;)Parent=(?P<parent>[^;]*)")
+# A record's line for one file; any other line is its header.
+RECORD_LINE = re.compile(r"(?P<md5>[0-9a-f]{32}) (?P<source>\S+)")
+
+
+class Digest(io.RawIOBase):
+    """A binary stream that keeps the md5 of every byte read from it."""
+
+    def __init__(self, stream):
+        super().__init__()
+        self.stream = stream
+        self.md5 = hashlib.md5(usedforsecurity=False)
+
+    def readable(self):
+        return True
+
+    def readinto(self, buffer):
+        data = self.stream.read(len(buffer))
+        self.md5.update(data)
+        buffer[: len(data)] = data
+        return len(data)
+
+    def finish(self):
+        """The md5 of the whole stream, reading whatever its reader left."""
+        for chunk in iter(lambda: self.stream.read(1 << 20), b""):
+            self.md5.update(chunk)
+        return self.md5.hexdigest()
 
 
 @contextmanager
-def open_text(source):
-    """A local path or URL as lines of text."""
+def open_text(source, read=None):
+    """A local path or URL as lines of text.
+
+    Once the lines are done with, (md5, source) is appended to ``read``: the md5 of the
+    file as served, compressed or not.
+    """
     if urllib.parse.urlparse(source).scheme:
         request = urllib.request.Request(source, headers={"User-Agent": USER_AGENT})
         handle = urllib.request.urlopen(request)  # pylint: disable=consider-using-with
     else:
         handle = open(source, "rb")  # pylint: disable=consider-using-with
     with handle:
-        raw = gzip.GzipFile(fileobj=handle) if source.endswith(".gz") else handle
+        digest = Digest(handle)
+        buffered = io.BufferedReader(digest)
+        raw = gzip.GzipFile(fileobj=buffered) if source.endswith(".gz") else buffered
         yield io.TextIOWrapper(raw, encoding="utf-8")
+        if read is not None:
+            read.append((digest.finish(), source))
+
+
+def record_text(header, files):
+    """A record: its header lines, then ``<md5> <source>`` per file, by source."""
+    lines = list(header) + [
+        f"{md5} {source}"
+        for md5, source in sorted(set(files), key=lambda f: (f[1], f[0]))
+    ]
+    return "".join(f"{line}\n" for line in lines)
+
+
+def parse_record(text):
+    """(header lines, {(md5, source)}) from a record's text."""
+    header, files = [], set()
+    for line in text.splitlines():
+        found = RECORD_LINE.fullmatch(line)
+        if found:
+            files.add((found["md5"], found["source"]))
+        else:
+            header.append(line)
+    return header, files
+
+
+def begin_record(expected, record):
+    """Start ``record`` with the expected record's header; a warning if it can't."""
+    try:
+        with open(expected, encoding="utf-8") as handle:
+            header, _ = parse_record(handle.read())
+    except OSError as err:
+        print(f"warning: {expected}: {err}; the record has no header", file=sys.stderr)
+        header = []
+    write_record(record, header, [])
+
+
+def add_to_record(record, read):
+    """Add the (md5, source) pairs in ``read`` to ``record``; a warning if it can't."""
+    try:
+        with open(record, encoding="utf-8") as handle:
+            header, files = parse_record(handle.read())
+    except FileNotFoundError:
+        header, files = [], set()
+    except OSError as err:
+        print(f"warning: {record}: {err}; nothing recorded", file=sys.stderr)
+        return
+    write_record(record, header, files | set(read))
+
+
+def write_record(record, header, files):
+    """Write a record; a warning, never a failure, if it can't be written."""
+    try:
+        with open(record, "w", encoding="utf-8") as handle:
+            handle.write(record_text(header, files))
+    except OSError as err:
+        print(f"warning: {record}: {err}; nothing recorded", file=sys.stderr)
 
 
 def renamer(rename):
@@ -120,11 +218,11 @@ def family_rows(lines, transcripts):
             yield transcripts.get(first, first) + tab + rest
 
 
-def read_rows(kind, source, rename, transcripts=None):
+def read_rows(kind, source, rename, transcripts=None, read=None):
     """The GFF3 text for ``kind``; ValueError names the source."""
     rows = [GFF3_HEADER]
     try:
-        with open_text(source) as lines:
+        with open_text(source, read) as lines:
             if kind == "chromosomes":
                 rows.extend(chromosome_rows(lines, rename))
             else:
@@ -134,10 +232,10 @@ def read_rows(kind, source, rename, transcripts=None):
     return "".join(rows)
 
 
-def read_families(source, transcripts):
+def read_families(source, transcripts, read=None):
     """The family file's text keyed by gene; ValueError names the source."""
     try:
-        with open_text(source) as lines:
+        with open_text(source, read) as lines:
             return "".join(family_rows(lines, transcripts))
     except ValueError as err:
         raise ValueError(f"{source}: {err}") from err
@@ -146,25 +244,35 @@ def read_families(source, transcripts):
 def main(argv=None):
     """Command-line entry; exits non-zero, writing nothing, on a sequence it can't rename."""
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
-    parser.add_argument("kind", choices=("chromosomes", "genes"))
+    parser.add_argument("kind", choices=("begin", "chromosomes", "genes"))
     parser.add_argument("source")
     parser.add_argument("out")
     parser.add_argument("--families", nargs=2, metavar=("SOURCE", "OUT"))
     parser.add_argument("--rename", nargs=2, metavar=("OLD", "NEW"))
+    parser.add_argument("--record", metavar="FILE")
     args = parser.parse_args(argv)
+    if args.kind == "begin":
+        if args.families or args.rename or args.record:
+            parser.error("begin takes no options")
+        begin_record(args.source, args.out)
+        return
     if args.kind == "chromosomes" and args.families:
         parser.error("--families goes with genes")
-    transcripts = {}
+    transcripts, read = {}, []
     try:
-        texts = {args.out: read_rows(args.kind, args.source, args.rename, transcripts)}
+        texts = {
+            args.out: read_rows(args.kind, args.source, args.rename, transcripts, read)
+        }
         if args.families:
             source, out = args.families
-            texts[out] = read_families(source, transcripts)
+            texts[out] = read_families(source, transcripts, read)
     except ValueError as err:
         sys.exit(str(err))
     for out, text in texts.items():
         with open(out, "w", encoding="utf-8") as handle:
             handle.write(text)
+    if args.record:
+        add_to_record(args.record, read)
 
 
 if __name__ == "__main__":

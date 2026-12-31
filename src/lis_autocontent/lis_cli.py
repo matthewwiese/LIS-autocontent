@@ -441,6 +441,12 @@ def populate_divbrowse(
     several; all of them by default.""",
 )
 @click.option(
+    "--template",
+    default=None,
+    help="""gcv-docker-compose tag or commit the sources are built with, instead of
+    gcv.yml's template. It is named in the README and in each inputs.expected.""",
+)
+@click.option(
     "--from_github",
     default="./datastore-metadata",
     help="""Path to datastore-metadata github directory. (Default: ./datastore-metadata).""",
@@ -467,7 +473,7 @@ def populate_divbrowse(
     help="""Log Level to output messages. (default: INFO)""",
 )
 def populate_gcv(  # pylint: disable=too-many-arguments,too-many-positional-arguments
-    sources, from_github, out_dir, datastore_url, log_file, log_level
+    sources, template, from_github, out_dir, datastore_url, log_file, log_level
 ):
     """CLI entry for populate-gcv
 
@@ -486,6 +492,8 @@ def populate_gcv(  # pylint: disable=too-many-arguments,too-many-positional-argu
     ).build()
     try:
         config = gcv.load_config()
+        if template:
+            config = gcv.with_template(config, template)
         planned = gcv.plan(index, config, sources)
     except gcv.GcvError as err:
         logger.error("not writing %s:\n%s", out_dir, err)

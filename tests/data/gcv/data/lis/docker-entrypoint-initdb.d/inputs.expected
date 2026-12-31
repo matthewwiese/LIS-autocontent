@@ -1,0 +1,8 @@
+template v2.7.0-c0
+load-script 2b911e537b1bdc322624a1cc3afe5b5bb4b33cc1834bb2b92258e0fce1372565
+gcv-inputs f277c70c02c3ac5c03855abee42d4a295da4d0c3ced27501ac78740893ea7690
+d41d8cd98f00b204e9800998ecf8427e https://data.legumeinfo.org/Vigna/unguiculata/annotations/IT97K-499-35.gnm1.ann1.zb5D/vigun.IT97K-499-35.gnm1.ann1.zb5D.gene_models_main.gff3.gz
+d41d8cd98f00b204e9800998ecf8427e https://data.legumeinfo.org/Vigna/unguiculata/annotations/IT97K-499-35.gnm1.ann1.zb5D/vigun.IT97K-499-35.gnm1.ann1.zb5D.legfed_v1_0.M65K.gfa.tsv.gz
+d41d8cd98f00b204e9800998ecf8427e https://data.legumeinfo.org/Vigna/unguiculata/annotations/IT97K-499-35.gnm1.ann2.FD7K/vigun.IT97K-499-35.gnm1.ann2.FD7K.gene_models_main.gff3.gz
+d41d8cd98f00b204e9800998ecf8427e https://data.legumeinfo.org/Vigna/unguiculata/annotations/IT97K-499-35.gnm1.ann2.FD7K/vigun.IT97K-499-35.gnm1.ann2.FD7K.legfed_v1_0.M65K.gfa.tsv.gz
+d41d8cd98f00b204e9800998ecf8427e https://data.legumeinfo.org/Vigna/unguiculata/genomes/IT97K-499-35.gnm1.QnBW/vigun.IT97K-499-35.gnm1.QnBW.genome_main.fna.gz.fai
